@@ -2,6 +2,12 @@
 
 An automatic kinetic local-folder photo gallery for Windows. Select any local folder (or drag a folder from Windows Explorer onto the window) and watch your photographs emerge continuously in 3D depth, drift across counter-moving panoramic filmstrips, or open in a searchable contact wall—100% locally with zero uploads.
 
+## Screenshots
+
+[![MimView Screenshot 1](https://i.ibb.co/r261JWNN/chrome-95vt-Lll-AAT.jpg)](https://ibb.co/YBkqGrww)
+
+[![MimView Screenshot 2](https://i.ibb.co/hRz9Zt0V/chrome-7-El-Noin-NYd.jpg)](https://ibb.co/bg9m28tX)
+
 ## Download a Windows `.exe` via GitHub Actions
 
 Once you push this repository to GitHub (on the `main` or `master` branch):
