@@ -1,6 +1,6 @@
 {
-  "appId": "com.aperturedrift.gallery",
-  "productName": "Aperture Drift",
+  "appId": "com.mimview.gallery",
+  "productName": "MimView",
   "asar": true,
   "npmRebuild": false,
   "directories": {
@@ -28,7 +28,7 @@
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
-    "shortcutName": "Aperture Drift"
+    "shortcutName": "MimView"
   },
   "portable": {
     "artifactName": "${productName}-${version}-Portable.exe"

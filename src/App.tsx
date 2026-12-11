@@ -369,7 +369,7 @@ export default function App() {
           onClick={() => setMode('depth')}
           className="text-lg font-semibold tracking-tight text-[#F5F5F7] hover:text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#F2B705] rounded"
         >
-          Aperture Drift
+          MimView
         </button>
 
         {/* Zone 2: 4 concise single-line navigation links */}

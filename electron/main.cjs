@@ -105,7 +105,7 @@ async function createMainWindow() {
     height: 860,
     minWidth: 900,
     minHeight: 620,
-    title: 'Aperture Drift',
+    title: 'MimView',
     backgroundColor: '#08080A',
     autoHideMenuBar: true,
     show: false,
@@ -128,14 +128,14 @@ async function createMainWindow() {
 
 app.whenReady().then(() => {
   createMainWindow().catch((err) => {
-    console.error('Failed to launch Aperture Drift:', err);
+    console.error('Failed to launch MimView:', err);
     app.quit();
   });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createMainWindow().catch((err) => {
-        console.error('Failed to reopen Aperture Drift:', err);
+        console.error('Failed to reopen MimView:', err);
       });
     }
   });

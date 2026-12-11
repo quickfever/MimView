@@ -1,5 +1,5 @@
 {
-  "name": "Aperture Drift",
+  "name": "MimView",
   "description": "An automatic kinetic local-folder photo gallery where photographs emerge in 3D depth, drift across panoramic filmstrips, or open in a crisp editorial contact wall.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

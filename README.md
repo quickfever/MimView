@@ -1,4 +1,4 @@
-# Aperture Drift
+# MimView
 
 An automatic kinetic local-folder photo gallery for Windows. Select any local folder (or drag a folder from Windows Explorer onto the window) and watch your photographs emerge continuously in 3D depth, drift across counter-moving panoramic filmstrips, or open in a searchable contact wall—100% locally with zero uploads.
 
@@ -8,9 +8,9 @@ Once you push this repository to GitHub (on the `main` or `master` branch):
 
 1. Open your repository on GitHub and click the **Actions** tab.
 2. Open the **Build Windows EXE** workflow run (it starts automatically on push, or you can click **Run workflow** manually).
-3. Scroll down to **Artifacts** and download **Aperture-Drift-Windows-EXE**, which contains:
-   - `Aperture Drift Setup 1.0.0.exe` — standard Windows installer with Desktop & Start Menu shortcuts.
-   - `Aperture Drift-1.0.0-Portable.exe` — standalone portable `.exe` you can double-click directly.
+3. Scroll down to **Artifacts** and download **MimView-Windows-EXE**, which contains:
+   - `MimView Setup 1.0.0.exe` — standard Windows installer with Desktop & Start Menu shortcuts.
+   - `MimView-1.0.0-Portable.exe` — standalone portable `.exe` you can double-click directly.
 
 ### Publishing a GitHub Release
 

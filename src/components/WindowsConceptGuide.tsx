@@ -57,7 +57,7 @@ const WINDOWS_DELIVERY_PATHS = [
     approach: 'Native Windows Desktop App (Tauri v2 + Rust)',
     footprint: '~8 MB .exe · Uses Windows WebView2',
     details:
-      'Wrap this exact React kinetic gallery inside Tauri. Rust scans 50,000+ local photos in milliseconds, generates a disk-backed thumbnail cache in AppData so RAW/HEIC/4K files never stutter, watches your Pictures folder for new files live, and adds an "Open in Aperture Drift" Windows Explorer context menu item.',
+      'Wrap this exact React kinetic gallery inside Tauri. Rust scans 50,000+ local photos in milliseconds, generates a disk-backed thumbnail cache in AppData so RAW/HEIC/4K files never stutter, watches your Pictures folder for new files live, and adds an "Open in MimView" Windows Explorer context menu item.',
   },
   {
     num: '03.',
@@ -94,7 +94,7 @@ export const WindowsConceptGuide: React.FC<WindowsConceptGuideProps> = ({
           </h1>
           <p className="mt-5 text-base text-[#B0B0BA] max-w-2xl leading-relaxed">
             Traditional Windows photo viewers force you to click Next one file at a time, so thousands
-            of memories stay buried in folders. Aperture Drift flips the model: point it at a local
+            of memories stay buried in folders. MimView flips the model: point it at a local
             directory and let photographs emerge continuously out of depth while you watch, scrub,
             and star favorites effortlessly.
           </p>

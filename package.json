@@ -1,9 +1,9 @@
 {
-  "name": "aperture-drift",
+  "name": "mimview",
   "private": true,
   "version": "1.0.0",
   "description": "Automatic kinetic local-folder photo gallery for Windows",
-  "author": "Aperture Drift",
+  "author": "MimView",
   "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
