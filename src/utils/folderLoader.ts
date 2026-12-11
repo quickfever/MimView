@@ -284,3 +284,22 @@ export async function loadPhotosFromDrop(dataTransfer: DataTransfer): Promise<Fo
     skippedCount,
   };
 }
+
+/**
+ * Computes a fast, order-sensitive signature of photo IDs so animation stages
+ * only reset when the photo set or order changes, not when natural dimensions load.
+ */
+export function computePhotoSignature(photos: PhotoItem[]): string {
+  let hash = 2166136261;
+  for (let i = 0; i < photos.length; i++) {
+    const id = photos[i].id;
+    for (let j = 0; j < id.length; j++) {
+      hash ^= id.charCodeAt(j);
+      hash = Math.imul(hash, 16777619);
+    }
+    hash ^= 124;
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${photos.length}:${hash >>> 0}`;
+}
+

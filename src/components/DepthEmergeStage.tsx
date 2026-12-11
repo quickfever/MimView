@@ -1,8 +1,8 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { Heart, Maximize2, FolderOpen } from 'lucide-react';
 import { DensityLevel, PhotoItem } from '../types/photo';
 import { PhotoFrame } from './PhotoFrame';
-import { formatFileSize } from '../utils/folderLoader';
+import { computePhotoSignature, formatFileSize } from '../utils/folderLoader';
 
 interface DepthEmergeStageProps {
   photos: PhotoItem[];
@@ -114,9 +114,12 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
     photosLenRef.current = photos.length;
   }, [photos.length]);
 
-  // Initialize / rebuild slots when photo list length or density changes
+  const photoSignature = useMemo(() => computePhotoSignature(photos), [photos]);
+
+  // Initialize / rebuild slots only when photo list/order or density changes
   useEffect(() => {
-    if (photos.length === 0) {
+    const count = photosLenRef.current;
+    if (count === 0) {
       slotsRef.current = [];
       setSlotPhotoIndices([]);
       return;
@@ -127,7 +130,7 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
 
     for (let i = 0; i < slotCount; i++) {
       const z = Z_MIN + (i / slotCount) * Z_SPAN;
-      const photoIdx = i % photos.length;
+      const photoIdx = i % count;
       const pos = computeLanePosition(i, seedCounterRef.current++);
       initialSlots.push({
         slotId: i,
@@ -142,9 +145,9 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
     }
 
     slotsRef.current = initialSlots;
-    nextPhotoCursorRef.current = slotCount % photos.length;
+    nextPhotoCursorRef.current = slotCount % count;
     setSlotPhotoIndices(indices);
-  }, [photos, slotCount]);
+  }, [photoSignature, slotCount]);
 
   // Apply transforms to DOM nodes directly in 60fps RAF loop
   useEffect(() => {

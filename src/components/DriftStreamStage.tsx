@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from 'react';
-import { Heart, ChevronRight, FolderOpen } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Heart, FolderOpen } from 'lucide-react';
 import { DensityLevel, PhotoItem } from '../types/photo';
 import { PhotoFrame } from './PhotoFrame';
-import { formatFileSize } from '../utils/folderLoader';
+import { computePhotoSignature, formatFileSize } from '../utils/folderLoader';
 
 interface DriftStreamStageProps {
   photos: PhotoItem[];
@@ -16,7 +16,28 @@ interface DriftStreamStageProps {
   onOpenFolder: () => void;
 }
 
-const LANE_BATCH_LIMIT = 45;
+interface LaneCard {
+  uid: number;
+  photoIndex: number;
+}
+
+const GAP_PX = 16;
+const LANE_DIRECTIONS: Array<-1 | 1> = [-1, 1, -1]; // left, right, left
+const LANE_BASE_SPEEDS = [46, 36, 52]; // px/sec at 1.0x speed
+
+function getCardWidth(photo: PhotoItem, rowHeight: number): number {
+  const clampedRatio = Math.max(0.68, Math.min(1.85, photo.aspectRatio || 4 / 3));
+  return Math.round(rowHeight * clampedRatio);
+}
+
+function getLaneHeights(density: DensityLevel): [number, number, number] {
+  const scale = density === 'sparse' ? 1.12 : density === 'rich' ? 0.88 : 1;
+  return [
+    Math.round(186 * scale),
+    Math.round(234 * scale),
+    Math.round(186 * scale),
+  ];
+}
 
 export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
   photos,
@@ -29,39 +50,218 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
   onUpdateDimensions,
   onOpenFolder,
 }) => {
-  const [hoveredLane, setHoveredLane] = useState<number | null>(null);
-  const [batchOffset, setBatchOffset] = useState(0);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const trackRefs = useRef<Array<HTMLDivElement | null>>([null, null, null]);
 
-  // Slice a manageable rolling window if folder has hundreds/thousands of images
-  const windowedPhotos = useMemo(() => {
-    if (photos.length <= LANE_BATCH_LIMIT) return photos;
-    const result: PhotoItem[] = [];
-    for (let i = 0; i < LANE_BATCH_LIMIT; i++) {
-      result.push(photos[(batchOffset + i) % photos.length]);
+  // Shared cursor across all 3 rows so every photo in the folder streams sequentially without repeats
+  const globalCursorRef = useRef<number>(0);
+  const uidCounterRef = useRef<number>(1);
+  const offsetsRef = useRef<[number, number, number]>([0, -420, 0]);
+  const pendingDeltaRef = useRef<[number, number, number]>([0, 0, 0]);
+  const hoveredLaneRef = useRef<number | null>(null);
+
+  const isPlayingRef = useRef(isPlaying);
+  const speedRef = useRef(speed);
+  const photosRef = useRef(photos);
+  const densityRef = useRef(density);
+
+  const [lanes, setLanes] = useState<[LaneCard[], LaneCard[], LaneCard[]]>([[], [], []]);
+  const lanesRef = useRef<[LaneCard[], LaneCard[], LaneCard[]]>([[], [], []]);
+
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+
+  useEffect(() => {
+    speedRef.current = speed;
+  }, [speed]);
+
+  useEffect(() => {
+    photosRef.current = photos;
+  }, [photos]);
+
+  useEffect(() => {
+    densityRef.current = density;
+  }, [density]);
+
+  useEffect(() => {
+    lanesRef.current = lanes;
+  }, [lanes]);
+
+  const laneHeights = getLaneHeights(density);
+  const photoSignature = useMemo(() => computePhotoSignature(photos), [photos]);
+
+  // Build initial card pools whenever the photo set/order or density changes
+  useEffect(() => {
+    const currentPhotos = photosRef.current;
+    if (currentPhotos.length === 0) {
+      setLanes([[], [], []]);
+      return;
     }
-    return result;
-  }, [photos, batchOffset]);
 
-  // Split into 3 balanced lanes, guaranteeing enough items per lane for seamless loop
-  const lanes = useMemo(() => {
-    if (windowedPhotos.length === 0) return [[], [], []];
-    const buckets: PhotoItem[][] = [[], [], []];
-    windowedPhotos.forEach((p, idx) => {
-      buckets[idx % 3].push(p);
-    });
+    const viewportW = containerRef.current?.clientWidth || window.innerWidth || 1440;
+    const targetTrackWidth = viewportW + 1000;
+    const heights = getLaneHeights(density);
 
-    // Ensure every lane has at least 6 items so the marquee seamlessly fills wide 1440px+ viewports
-    return buckets.map((bucket, laneIdx) => {
-      const source = bucket.length > 0 ? bucket : windowedPhotos;
-      const expanded: PhotoItem[] = [];
-      let cursor = laneIdx;
-      while (expanded.length < Math.max(8, source.length)) {
-        expanded.push(source[cursor % source.length]);
-        cursor += 1;
+    // Reset cursor when photo collection or order changes
+    globalCursorRef.current = 0;
+
+    const pullNextPhotoIndex = () => {
+      const idx = globalCursorRef.current % currentPhotos.length;
+      globalCursorRef.current = (idx + 1) % currentPhotos.length;
+      return idx;
+    };
+
+    const nextLanes: [LaneCard[], LaneCard[], LaneCard[]] = [[], [], []];
+    const nextOffsets: [number, number, number] = [0, 0, 0];
+
+    for (let laneIdx = 0; laneIdx < 3; laneIdx++) {
+      const rowHeight = heights[laneIdx];
+      let filledWidth = 0;
+      const cards: LaneCard[] = [];
+
+      // Fill enough cards to exceed viewport width + generous offscreen buffer on both ends
+      while (filledWidth < targetTrackWidth || cards.length < 7) {
+        const photoIndex = pullNextPhotoIndex();
+        const w = getCardWidth(currentPhotos[photoIndex], rowHeight);
+        cards.push({ uid: uidCounterRef.current++, photoIndex });
+        filledWidth += w + GAP_PX;
       }
-      return expanded;
-    });
-  }, [windowedPhotos]);
+
+      nextLanes[laneIdx] = cards;
+
+      if (LANE_DIRECTIONS[laneIdx] === 1) {
+        // Right-moving lane starts shifted left by ~2 cards so cards glide cleanly into view from the left edge
+        const firstTwoWidth =
+          getCardWidth(currentPhotos[cards[0].photoIndex], rowHeight) +
+          GAP_PX +
+          getCardWidth(currentPhotos[cards[1].photoIndex], rowHeight) +
+          GAP_PX;
+        nextOffsets[laneIdx] = -firstTwoWidth;
+      } else {
+        // Slight visual stagger between top and bottom left-moving rows
+        nextOffsets[laneIdx] = laneIdx === 2 ? -140 : 0;
+      }
+    }
+
+    offsetsRef.current = nextOffsets;
+    pendingDeltaRef.current = [0, 0, 0];
+    setLanes(nextLanes);
+  }, [photoSignature, density]);
+
+  // Apply exact pixel offset compensations synchronously before browser paint when a card recycles
+  useLayoutEffect(() => {
+    for (let laneIdx = 0; laneIdx < 3; laneIdx++) {
+      if (pendingDeltaRef.current[laneIdx] !== 0) {
+        offsetsRef.current[laneIdx] += pendingDeltaRef.current[laneIdx];
+        pendingDeltaRef.current[laneIdx] = 0;
+      }
+      const trackEl = trackRefs.current[laneIdx];
+      if (trackEl) {
+        trackEl.style.transform = `translate3d(${offsetsRef.current[laneIdx].toFixed(2)}px, 0, 0)`;
+      }
+    }
+  }, [lanes]);
+
+  // 60fps continuous conveyor loop across all 3 lanes
+  useEffect(() => {
+    if (photos.length === 0) return;
+
+    let rafId = 0;
+    let lastTime = performance.now();
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const tick = (now: number) => {
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+
+      const currentPhotos = photosRef.current;
+      const currentLanes = lanesRef.current;
+      const heights = getLaneHeights(densityRef.current);
+
+      if (isPlayingRef.current && !prefersReduced && currentPhotos.length > 0) {
+        const lanesToRecycle: Array<{ laneIdx: number; direction: -1 | 1 }> = [];
+
+        for (let laneIdx = 0; laneIdx < 3; laneIdx++) {
+          if (hoveredLaneRef.current === laneIdx) continue;
+          const laneCards = currentLanes[laneIdx];
+          if (!laneCards || laneCards.length === 0) continue;
+
+          const dir = LANE_DIRECTIONS[laneIdx];
+          const velocity = LANE_BASE_SPEEDS[laneIdx] * speedRef.current;
+          offsetsRef.current[laneIdx] += dir * velocity * dt;
+
+          const trackEl = trackRefs.current[laneIdx];
+          if (trackEl) {
+            trackEl.style.transform = `translate3d(${offsetsRef.current[laneIdx].toFixed(2)}px, 0, 0)`;
+          }
+
+          // Skip triggering another recycle if one is already pending commit
+          if (pendingDeltaRef.current[laneIdx] !== 0) continue;
+
+          const rowHeight = heights[laneIdx];
+
+          if (dir === -1) {
+            // Left-moving: once the leftmost card clears the left edge, recycle it to the right end with the next folder photo
+            const firstPhoto = currentPhotos[laneCards[0].photoIndex % currentPhotos.length];
+            const firstW = getCardWidth(firstPhoto, rowHeight);
+            if (-offsetsRef.current[laneIdx] >= firstW + GAP_PX + 24) {
+              lanesToRecycle.push({ laneIdx, direction: -1 });
+            }
+          } else {
+            // Right-moving: once the left buffer runs low, pop the offscreen rightmost card and prepend the next folder photo on the left
+            if (offsetsRef.current[laneIdx] >= -32) {
+              lanesToRecycle.push({ laneIdx, direction: 1 });
+            }
+          }
+        }
+
+        if (lanesToRecycle.length > 0) {
+          const updated: [LaneCard[], LaneCard[], LaneCard[]] = [
+            currentLanes[0],
+            currentLanes[1],
+            currentLanes[2],
+          ];
+
+          for (const { laneIdx, direction } of lanesToRecycle) {
+            const rowHeight = heights[laneIdx];
+            const list = [...updated[laneIdx]];
+            if (list.length === 0) continue;
+
+            const nextPhotoIdx = globalCursorRef.current % currentPhotos.length;
+            globalCursorRef.current = (nextPhotoIdx + 1) % currentPhotos.length;
+
+            if (direction === -1) {
+              const removed = list.shift()!;
+              const removedPhoto = currentPhotos[removed.photoIndex % currentPhotos.length];
+              const shiftPx = getCardWidth(removedPhoto, rowHeight) + GAP_PX;
+              pendingDeltaRef.current[laneIdx] += shiftPx;
+              list.push({ uid: uidCounterRef.current++, photoIndex: nextPhotoIdx });
+            } else {
+              list.pop();
+              const incomingPhoto = currentPhotos[nextPhotoIdx];
+              const shiftPx = getCardWidth(incomingPhoto, rowHeight) + GAP_PX;
+              pendingDeltaRef.current[laneIdx] -= shiftPx;
+              list.unshift({ uid: uidCounterRef.current++, photoIndex: nextPhotoIdx });
+            }
+
+            updated[laneIdx] = list;
+          }
+
+          lanesRef.current = updated;
+          setLanes(updated);
+        }
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [photos.length]);
 
   if (photos.length === 0) {
     return (
@@ -82,95 +282,90 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
     );
   }
 
-  const baseDurations = [54, 66, 48];
-  const heightScale = density === 'sparse' ? 1.12 : density === 'rich' ? 0.88 : 1;
-  const laneHeights = [
-    Math.round(186 * heightScale),
-    Math.round(234 * heightScale),
-    Math.round(186 * heightScale),
-  ];
-
   return (
-    <div className="relative w-full h-full flex flex-col justify-center gap-4 overflow-hidden py-4 select-none bg-[#08080A]">
-      {lanes.map((lanePhotos, laneIdx) => {
-        const directionClass = laneIdx === 1 ? 'animate-drift-right' : 'animate-drift-left';
-        const durationSec = Math.max(12, Math.round(baseDurations[laneIdx] / Math.max(0.25, speed)));
-        const paused = !isPlaying || hoveredLane === laneIdx;
+    <div
+      ref={containerRef}
+      className="relative w-full h-full flex flex-col justify-center gap-4 overflow-hidden py-4 select-none bg-[#08080A]"
+      aria-label="Continuous panoramic photo filmstream"
+    >
+      {lanes.map((laneCards, laneIdx) => {
         const rowHeight = laneHeights[laneIdx];
 
         return (
           <div
             key={laneIdx}
-            onMouseEnter={() => setHoveredLane(laneIdx)}
-            onMouseLeave={() => setHoveredLane(null)}
+            onMouseEnter={() => {
+              hoveredLaneRef.current = laneIdx;
+            }}
+            onMouseLeave={() => {
+              if (hoveredLaneRef.current === laneIdx) {
+                hoveredLaneRef.current = null;
+              }
+            }}
             className="relative w-full overflow-hidden"
             style={{ height: `${rowHeight}px` }}
           >
             <div
-              className={`flex items-center gap-4 w-max h-full will-change-transform ${directionClass} ${
-                paused ? 'drift-paused' : ''
-              }`}
-              style={{ '--drift-duration': `${durationSec}s` } as React.CSSProperties}
+              ref={(el) => {
+                trackRefs.current[laneIdx] = el;
+              }}
+              className="flex items-center gap-4 w-max h-full will-change-transform"
             >
-              {/* Render twice for seamless -50% infinite loop */}
-              {[0, 1].map((dup) => (
-                <div key={dup} className="flex items-center gap-4 h-full shrink-0">
-                  {lanePhotos.map((photo, itemIdx) => {
-                    const clampedRatio = Math.max(0.68, Math.min(1.85, photo.aspectRatio));
-                    const cardWidth = Math.round(rowHeight * clampedRatio);
-                    const isFav = favorites.has(photo.id);
+              {laneCards.map((card) => {
+                const photo = photos[card.photoIndex % photos.length];
+                if (!photo) return null;
+                const cardWidth = getCardWidth(photo, rowHeight);
+                const isFav = favorites.has(photo.id);
 
-                    return (
-                      <div
-                        key={`${laneIdx}-${dup}-${photo.id}-${itemIdx}`}
-                        onClick={() => onSelectPhoto(photo)}
-                        role="button"
-                        tabIndex={dup === 0 ? 0 : -1}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            onSelectPhoto(photo);
-                          }
-                        }}
-                        style={{ width: `${cardWidth}px`, height: `${rowHeight}px` }}
-                        className="group relative shrink-0 rounded-xl overflow-hidden bg-[#121216] ring-1 ring-white/10 hover:ring-[#F2B705]/75 transition-all duration-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F2B705]"
-                      >
-                        <PhotoFrame
-                          src={photo.url}
-                          alt={photo.title}
-                          title={photo.title}
-                          className="w-full h-full"
-                          imgClassName="group-hover:scale-[1.03] transition-transform duration-300"
-                          onNaturalDimensions={(w, h) => onUpdateDimensions(photo.id, w, h)}
-                        />
+                return (
+                  <div
+                    key={card.uid}
+                    onClick={() => onSelectPhoto(photo)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectPhoto(photo);
+                      }
+                    }}
+                    style={{ width: `${cardWidth}px`, height: `${rowHeight}px` }}
+                    className="group relative shrink-0 rounded-xl overflow-hidden bg-[#121216] ring-1 ring-white/10 hover:ring-[#F2B705]/75 transition-shadow duration-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F2B705]"
+                  >
+                    <PhotoFrame
+                      src={photo.url}
+                      alt={photo.title}
+                      title={photo.title}
+                      className="w-full h-full"
+                      imgClassName="group-hover:scale-[1.03] transition-transform duration-300"
+                      onNaturalDimensions={(w, h) => onUpdateDimensions(photo.id, w, h)}
+                    />
 
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleFavorite(photo.id);
-                          }}
-                          aria-label={isFav ? `Unfavorite ${photo.title}` : `Favorite ${photo.title}`}
-                          className={`absolute top-2 right-2 w-8 h-8 rounded-lg flex items-center justify-center backdrop-blur-md transition-opacity duration-150 ${
-                            isFav
-                              ? 'bg-[#08080A]/80 text-[#F2B705] opacity-100'
-                              : 'bg-[#08080A]/65 text-white/80 opacity-0 group-hover:opacity-100 hover:text-white'
-                          }`}
-                        >
-                          <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
-                        </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleFavorite(photo.id);
+                      }}
+                      aria-label={isFav ? `Unfavorite ${photo.title}` : `Favorite ${photo.title}`}
+                      className={`absolute top-2 right-2 w-8 h-8 rounded-lg flex items-center justify-center backdrop-blur-md transition-opacity duration-150 ${
+                        isFav
+                          ? 'bg-[#08080A]/80 text-[#F2B705] opacity-100'
+                          : 'bg-[#08080A]/65 text-white/80 opacity-0 group-hover:opacity-100 hover:text-white'
+                      }`}
+                    >
+                      <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
+                    </button>
 
-                        <div className="pointer-events-none absolute inset-x-0 bottom-0 pt-10 pb-2.5 px-3 bg-gradient-to-t from-black/85 via-black/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200">
-                          <p className="font-serif text-xs text-[#F5F5F7] truncate">{photo.title}</p>
-                          <p className="text-[11px] text-[#C4C4CC] font-mono tabular-nums truncate">
-                            {photo.folder} · {formatFileSize(photo.size)}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 pt-10 pb-2.5 px-3 bg-gradient-to-t from-black/85 via-black/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+                      <p className="font-serif text-xs text-[#F5F5F7] truncate">{photo.title}</p>
+                      <p className="text-[11px] text-[#C4C4CC] font-mono tabular-nums truncate">
+                        {photo.folder} · {formatFileSize(photo.size)}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         );
@@ -185,23 +380,6 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
         className="pointer-events-none absolute inset-y-0 right-0 w-20 bg-gradient-to-l from-[#08080A] to-transparent"
         aria-hidden="true"
       />
-
-      {/* Cycle button for very large local folders (>45 photos) */}
-      {photos.length > LANE_BATCH_LIMIT && (
-        <div className="absolute top-4 right-6 z-20">
-          <button
-            type="button"
-            onClick={() => setBatchOffset((prev) => (prev + LANE_BATCH_LIMIT) % photos.length)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#F5F5F7] bg-[#141419]/90 hover:bg-[#1E1E26] border border-white/12 rounded-lg backdrop-blur-md transition-colors whitespace-nowrap shrink-0"
-          >
-            <span className="font-mono tabular-nums text-[#9A9AA3]">
-              {batchOffset + 1}–{Math.min(photos.length, batchOffset + LANE_BATCH_LIMIT)} / {photos.length}
-            </span>
-            <span>Next Reel</span>
-            <ChevronRight className="w-3.5 h-3.5 text-[#F2B705]" />
-          </button>
-        </div>
-      )}
     </div>
   );
 };
