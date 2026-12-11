@@ -16,7 +16,7 @@ Point MimView at any local folder—or drag a folder straight from Windows Explo
 
 ## Demo
 
-https://github.com/user-attachments/assets/4d89420e-7c88-421d-b7fa-b840fa2d1d19
+[Watch MimView Demo Video (MP4)](https://quickfever.com/wp-content/uploads/2026/12/mim.mp4)
 
 ---
 
