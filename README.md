@@ -20,12 +20,13 @@ Once you push this repository to GitHub (on the `main` or `master` branch):
 
 ### Publishing a GitHub Release
 
-Push a version tag (for example `v1.0.0`) to automatically publish both `.exe` files to your repository's **Releases** page:
+You can publish a release directly from GitHub without using the command line:
 
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
+1. Open the **Actions** tab → **Build Windows EXE** → click **Run workflow**.
+2. Enter a **Release tag** (e.g. `v1.0.1`) and optional title/notes, then click **Run workflow**.
+3. Both versioned `.exe` files are built and published straight to your repository's **Releases** page.
+
+You can also trigger a release by pushing a git tag (e.g. `git tag v1.0.1 && git push origin v1.0.1`).
 
 ## Local Development
 

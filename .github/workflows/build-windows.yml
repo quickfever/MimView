@@ -8,6 +8,19 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to publish (e.g. v1.0.1). Leave blank to build artifacts only."
+        required: false
+        type: string
+      release_title:
+        description: "Optional release title (defaults to MimView <tag>)"
+        required: false
+        type: string
+      release_notes:
+        description: "Optional release notes (leave blank to auto-generate)"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -24,6 +37,39 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: "24"
+
+      - name: Resolve release metadata and version
+        id: meta
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $tag = ""
+          if (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
+            $tag = $env:INPUT_TAG.Trim()
+          } elseif ($env:REF -like "refs/tags/v*") {
+            $tag = $env:REF_NAME.Trim()
+          }
+
+          if ($tag -ne "") {
+            if ($tag -match '\s') {
+              Write-Error "Release tag cannot contain spaces: $tag"
+              exit 1
+            }
+
+            $semver = $tag -replace '^[vV]', ''
+            if ($semver -match '^\d+\.\d+\.\d+([-.+][0-9A-Za-z.-]+)?$') {
+              npm version $semver --no-git-tag-version --allow-same-version
+            }
+
+            "release_tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            "should_release=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            "release_tag=" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            "should_release=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
 
       - name: Install web dependencies
         run: npm install
@@ -44,11 +90,40 @@ jobs:
           path: release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release on version tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.should_release == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          RELEASE_TITLE: ${{ inputs.release_title }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+          TARGET_SHA: ${{ github.sha }}
         run: |
-          $files = Get-ChildItem -Path "release\*.exe" | ForEach-Object { $_.FullName }
-          gh release create "${{ github.ref_name }}" $files --generate-notes --title "${{ github.ref_name }}"
+          $tag = $env:RELEASE_TAG
+          $title = if (-not [string]::IsNullOrWhiteSpace($env:RELEASE_TITLE)) {
+            $env:RELEASE_TITLE.Trim()
+          } else {
+            "MimView $tag"
+          }
+          $files = @(Get-ChildItem -Path "release\*.exe" | ForEach-Object { $_.FullName })
+          if ($files.Count -eq 0) {
+            Write-Error "No .exe files found in release/ to attach."
+            exit 1
+          }
+
+          $null = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } else {
+            $ghArgs = @("release", "create", $tag) + $files + @("--target", $env:TARGET_SHA, "--title", $title)
+            if (-not [string]::IsNullOrWhiteSpace($env:RELEASE_NOTES)) {
+              $ghArgs += @("--notes", $env:RELEASE_NOTES)
+            } else {
+              $ghArgs += @("--generate-notes")
+            }
+            & gh @ghArgs
+          }
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
