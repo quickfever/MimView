@@ -1,0 +1,286 @@
+import { FolderLoadResult, PhotoItem } from '../types/photo';
+
+const IMAGE_EXTENSIONS = new Set([
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+  'gif',
+  'avif',
+  'bmp',
+  'jfif',
+  'svg',
+]);
+
+export function isSupportedImageFile(filename: string, mimeType?: string): boolean {
+  if (mimeType && mimeType.startsWith('image/')) {
+    return true;
+  }
+  const dotIdx = filename.lastIndexOf('.');
+  if (dotIdx === -1) return false;
+  const ext = filename.slice(dotIdx + 1).toLowerCase();
+  return IMAGE_EXTENSIONS.has(ext);
+}
+
+export function cleanPhotoTitle(filename: string): string {
+  const withoutExt = filename.replace(/\.[^/.]+$/, '');
+  const spaced = withoutExt.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return spaced || filename;
+}
+
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${Math.round(kb)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(1)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
+}
+
+export function formatPhotoDate(timestamp: number): string {
+  if (!timestamp) return 'Unknown date';
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    }).format(new Date(timestamp));
+  } catch {
+    return 'Unknown date';
+  }
+}
+
+export function revokePhotoObjectUrls(photos: PhotoItem[]): void {
+  for (const photo of photos) {
+    if (photo.isObjectUrl && photo.url.startsWith('blob:')) {
+      URL.revokeObjectURL(photo.url);
+    }
+  }
+}
+
+function buildPhotoItem(file: File, relativePath: string, rootFolderName: string, index: number): PhotoItem {
+  const normalized = relativePath.replace(/\\/g, '/');
+  const segments = normalized.split('/').filter(Boolean);
+  let subfolder = rootFolderName;
+  if (segments.length > 2) {
+    // RootFolder/Subfolder/.../file.jpg
+    subfolder = segments.slice(1, -1).join(' / ');
+  } else if (segments.length === 2) {
+    subfolder = segments[0];
+  }
+
+  return {
+    id: `local-${index}-${file.name}-${file.lastModified}-${file.size}`,
+    name: file.name,
+    title: cleanPhotoTitle(file.name),
+    url: URL.createObjectURL(file),
+    folder: subfolder,
+    relativePath: normalized || file.name,
+    size: file.size,
+    lastModified: file.lastModified || Date.now(),
+    aspectRatio: 4 / 3,
+    isObjectUrl: true,
+  };
+}
+
+/**
+ * Loads photos from a FileList returned by `<input type="file" webkitdirectory />`.
+ */
+export function loadPhotosFromFileList(fileList: FileList): FolderLoadResult {
+  const files = Array.from(fileList);
+  const firstPath = files[0]?.webkitRelativePath || '';
+  const rootFolderName = firstPath.includes('/')
+    ? firstPath.split('/')[0]
+    : 'Local Photos';
+
+  const photos: PhotoItem[] = [];
+  let skippedCount = 0;
+
+  files.forEach((file, idx) => {
+    if (isSupportedImageFile(file.name, file.type)) {
+      const relPath = file.webkitRelativePath || `${rootFolderName}/${file.name}`;
+      photos.push(buildPhotoItem(file, relPath, rootFolderName, idx));
+    } else {
+      skippedCount += 1;
+    }
+  });
+
+  photos.sort((a, b) => b.lastModified - a.lastModified);
+
+  return {
+    folderName: rootFolderName,
+    photos,
+    skippedCount,
+  };
+}
+
+interface DirectoryHandleLike {
+  kind: 'directory' | 'file';
+  name: string;
+  entries?: () => AsyncIterable<[string, DirectoryHandleLike]>;
+  getFile?: () => Promise<File>;
+}
+
+interface WindowWithDirectoryPicker extends Window {
+  showDirectoryPicker?: (options?: { mode?: 'read' | 'readwrite' }) => Promise<DirectoryHandleLike>;
+}
+
+/**
+ * Attempts to open a native local folder picker via the File System Access API.
+ * Returns null if cancelled, or throws `'FALLBACK_REQUIRED'` if unsupported or blocked in an iframe.
+ */
+export async function pickLocalFolderNative(): Promise<FolderLoadResult | null> {
+  const win = window as WindowWithDirectoryPicker;
+  if (typeof win.showDirectoryPicker !== 'function') {
+    throw new Error('FALLBACK_REQUIRED');
+  }
+
+  // Cross-origin iframes block showDirectoryPicker with SecurityError; check proactively too.
+  let dirHandle: DirectoryHandleLike;
+  try {
+    dirHandle = await win.showDirectoryPicker({ mode: 'read' });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return null;
+    }
+    throw new Error('FALLBACK_REQUIRED');
+  }
+
+  const rootFolderName = dirHandle.name || 'Local Folder';
+  const photos: PhotoItem[] = [];
+  let skippedCount = 0;
+  let counter = 0;
+
+  async function walk(handle: DirectoryHandleLike, prefix: string): Promise<void> {
+    if (!handle.entries) return;
+    for await (const [entryName, entry] of handle.entries()) {
+      // Skip hidden system directories like .git or $RECYCLE.BIN
+      if (entryName.startsWith('.') || entryName.startsWith('$')) continue;
+      const nextPath = `${prefix}/${entryName}`;
+      if (entry.kind === 'directory') {
+        await walk(entry, nextPath);
+      } else if (entry.kind === 'file' && entry.getFile) {
+        if (isSupportedImageFile(entryName)) {
+          try {
+            const file = await entry.getFile();
+            photos.push(buildPhotoItem(file, nextPath, rootFolderName, counter++));
+          } catch {
+            skippedCount += 1;
+          }
+        } else {
+          skippedCount += 1;
+        }
+      }
+    }
+  }
+
+  await walk(dirHandle, rootFolderName);
+  photos.sort((a, b) => b.lastModified - a.lastModified);
+
+  return {
+    folderName: rootFolderName,
+    photos,
+    skippedCount,
+  };
+}
+
+interface WebkitEntry {
+  isFile: boolean;
+  isDirectory: boolean;
+  name: string;
+  fullPath: string;
+  file?: (success: (f: File) => void, error?: () => void) => void;
+  createReader?: () => {
+    readEntries: (success: (entries: WebkitEntry[]) => void, error?: () => void) => void;
+  };
+}
+
+function readAllDirectoryEntries(reader: {
+  readEntries: (success: (entries: WebkitEntry[]) => void, error?: () => void) => void;
+}): Promise<WebkitEntry[]> {
+  return new Promise((resolve) => {
+    const collected: WebkitEntry[] = [];
+    const readNext = () => {
+      reader.readEntries(
+        (batch) => {
+          if (!batch.length) {
+            resolve(collected);
+          } else {
+            collected.push(...batch);
+            readNext();
+          }
+        },
+        () => resolve(collected)
+      );
+    };
+    readNext();
+  });
+}
+
+/**
+ * Recursively loads images from drag-and-drop DataTransfer items (supports full Windows folders).
+ */
+export async function loadPhotosFromDrop(dataTransfer: DataTransfer): Promise<FolderLoadResult> {
+  const items = Array.from(dataTransfer.items || []);
+  const entries: WebkitEntry[] = [];
+
+  for (const item of items) {
+    const maybeEntry = (item as DataTransferItem & { webkitGetAsEntry?: () => WebkitEntry | null })
+      .webkitGetAsEntry?.();
+    if (maybeEntry) {
+      entries.push(maybeEntry);
+    }
+  }
+
+  if (entries.length === 0 && dataTransfer.files.length > 0) {
+    return loadPhotosFromFileList(dataTransfer.files);
+  }
+
+  const rootFolderName =
+    entries.length === 1 && entries[0].isDirectory ? entries[0].name : 'Dropped Photos';
+  const photos: PhotoItem[] = [];
+  let skippedCount = 0;
+  let counter = 0;
+
+  async function traverse(entry: WebkitEntry): Promise<void> {
+    if (entry.name.startsWith('.') || entry.name.startsWith('$')) return;
+    if (entry.isFile && entry.file) {
+      if (!isSupportedImageFile(entry.name)) {
+        skippedCount += 1;
+        return;
+      }
+      await new Promise<void>((resolve) => {
+        entry.file!(
+          (file) => {
+            const rel = entry.fullPath.replace(/^\/+/, '');
+            photos.push(buildPhotoItem(file, rel, rootFolderName, counter++));
+            resolve();
+          },
+          () => {
+            skippedCount += 1;
+            resolve();
+          }
+        );
+      });
+    } else if (entry.isDirectory && entry.createReader) {
+      const reader = entry.createReader();
+      const children = await readAllDirectoryEntries(reader);
+      for (const child of children) {
+        await traverse(child);
+      }
+    }
+  }
+
+  for (const entry of entries) {
+    await traverse(entry);
+  }
+
+  photos.sort((a, b) => b.lastModified - a.lastModified);
+
+  return {
+    folderName: rootFolderName,
+    photos,
+    skippedCount,
+  };
+}

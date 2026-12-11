@@ -1,11 +1,29 @@
-<div align="center">
+# Aperture Drift
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+An automatic kinetic local-folder photo gallery for Windows. Select any local folder (or drag a folder from Windows Explorer onto the window) and watch your photographs emerge continuously in 3D depth, drift across counter-moving panoramic filmstrips, or open in a searchable contact wall—100% locally with zero uploads.
 
-  <h1>Built with AI Studio</h2>
+## Download a Windows `.exe` via GitHub Actions
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+Once you push this repository to GitHub (on the `main` or `master` branch):
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+1. Open your repository on GitHub and click the **Actions** tab.
+2. Open the **Build Windows EXE** workflow run (it starts automatically on push, or you can click **Run workflow** manually).
+3. Scroll down to **Artifacts** and download **Aperture-Drift-Windows-EXE**, which contains:
+   - `Aperture Drift Setup 1.0.0.exe` — standard Windows installer with Desktop & Start Menu shortcuts.
+   - `Aperture Drift-1.0.0-Portable.exe` — standalone portable `.exe` you can double-click directly.
 
-</div>
+### Publishing a GitHub Release
+
+Push a version tag (for example `v1.0.0`) to automatically publish both `.exe` files to your repository's **Releases** page:
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+## Local Development
+
+```bash
+npm install
+npm run dev
+```
