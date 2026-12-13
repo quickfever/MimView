@@ -9,17 +9,43 @@ const IMAGE_EXTENSIONS = new Set([
   'avif',
   'bmp',
   'jfif',
+  'ico',
   'svg',
 ]);
 
+const RENDERABLE_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+  'image/bmp',
+  'image/svg+xml',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
+]);
+
+export function hasHiddenOrSystemPath(pathStr: string): boolean {
+  const segments = pathStr.replace(/\\/g, '/').split('/').filter(Boolean);
+  return segments.some(
+    (seg) => seg.startsWith('.') || seg.startsWith('$') || seg === '__MACOSX'
+  );
+}
+
 export function isSupportedImageFile(filename: string, mimeType?: string): boolean {
-  if (mimeType && mimeType.startsWith('image/')) {
-    return true;
+  if (hasHiddenOrSystemPath(filename)) {
+    return false;
   }
   const dotIdx = filename.lastIndexOf('.');
-  if (dotIdx === -1) return false;
-  const ext = filename.slice(dotIdx + 1).toLowerCase();
-  return IMAGE_EXTENSIONS.has(ext);
+  if (dotIdx !== -1) {
+    const ext = filename.slice(dotIdx + 1).toLowerCase();
+    if (IMAGE_EXTENSIONS.has(ext)) {
+      return true;
+    }
+    // Reject known unrenderable formats even if OS reports an image/* MIME (e.g. TIFF, HEIC, PSD, RAW)
+    return false;
+  }
+  return Boolean(mimeType && RENDERABLE_MIME_TYPES.has(mimeType.toLowerCase()));
 }
 
 export function cleanPhotoTitle(filename: string): string {
@@ -98,8 +124,11 @@ export function loadPhotosFromFileList(fileList: FileList): FolderLoadResult {
   let skippedCount = 0;
 
   files.forEach((file, idx) => {
+    const relPath = file.webkitRelativePath || `${rootFolderName}/${file.name}`;
+    if (hasHiddenOrSystemPath(relPath)) {
+      return;
+    }
     if (isSupportedImageFile(file.name, file.type)) {
-      const relPath = file.webkitRelativePath || `${rootFolderName}/${file.name}`;
       photos.push(buildPhotoItem(file, relPath, rootFolderName, idx));
     } else {
       skippedCount += 1;
@@ -155,8 +184,8 @@ export async function pickLocalFolderNative(): Promise<FolderLoadResult | null> 
   async function walk(handle: DirectoryHandleLike, prefix: string): Promise<void> {
     if (!handle.entries) return;
     for await (const [entryName, entry] of handle.entries()) {
-      // Skip hidden system directories like .git or $RECYCLE.BIN
-      if (entryName.startsWith('.') || entryName.startsWith('$')) continue;
+      // Skip hidden/system directories like .git, __MACOSX, or $RECYCLE.BIN
+      if (hasHiddenOrSystemPath(entryName)) continue;
       const nextPath = `${prefix}/${entryName}`;
       if (entry.kind === 'directory') {
         await walk(entry, nextPath);
@@ -244,7 +273,7 @@ export async function loadPhotosFromDrop(dataTransfer: DataTransfer): Promise<Fo
   let counter = 0;
 
   async function traverse(entry: WebkitEntry): Promise<void> {
-    if (entry.name.startsWith('.') || entry.name.startsWith('$')) return;
+    if (hasHiddenOrSystemPath(entry.name)) return;
     if (entry.isFile && entry.file) {
       if (!isSupportedImageFile(entry.name)) {
         skippedCount += 1;

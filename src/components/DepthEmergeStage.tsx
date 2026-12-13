@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { Heart, Maximize2, FolderOpen } from 'lucide-react';
 import { DensityLevel, PhotoItem } from '../types/photo';
 import { PhotoFrame } from './PhotoFrame';
@@ -101,6 +101,7 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
   const isPlayingRef = useRef(isPlaying);
   const speedRef = useRef(speed);
   const photosLenRef = useRef(photos.length);
+  photosLenRef.current = photos.length;
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
@@ -110,14 +111,13 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
     speedRef.current = speed;
   }, [speed]);
 
-  useEffect(() => {
-    photosLenRef.current = photos.length;
-  }, [photos.length]);
-
   const photoSignature = useMemo(() => computePhotoSignature(photos), [photos]);
 
   // Initialize / rebuild slots only when photo list/order or density changes
   useEffect(() => {
+    hoveredSlotRef.current = null;
+    setHoveredSlotId(null);
+
     const count = photosLenRef.current;
     if (count === 0) {
       slotsRef.current = [];
@@ -148,6 +148,34 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
     nextPhotoCursorRef.current = slotCount % count;
     setSlotPhotoIndices(indices);
   }, [photoSignature, slotCount]);
+
+  // Position newly mounted cards synchronously before first paint so they never flash stacked in the center
+  useLayoutEffect(() => {
+    const stageEl = stageRef.current;
+    const stageW = stageEl ? stageEl.clientWidth : 1280;
+    const stageH = stageEl ? stageEl.clientHeight : 760;
+    const slots = slotsRef.current;
+
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i];
+      const el = cardRefs.current[i];
+      if (!el) continue;
+      const progress = (slot.z - Z_MIN) / Z_SPAN;
+      let opacity = 1;
+      if (progress < 0.18) {
+        opacity = progress / 0.18;
+      } else if (progress > 0.8) {
+        opacity = Math.max(0, 1 - (progress - 0.8) / 0.2);
+      }
+      const xPx = slot.xRatio * stageW;
+      const yPx = slot.yRatio * stageH;
+      const rotZ = slot.tiltZ * (1 - progress * 0.5);
+      el.style.transform = `translate3d(${xPx.toFixed(1)}px, ${yPx.toFixed(1)}px, ${slot.z.toFixed(1)}px) rotateZ(${rotZ.toFixed(2)}deg) scale(1)`;
+      el.style.opacity = opacity.toFixed(3);
+      el.style.zIndex = String(Math.round(slot.z - Z_MIN));
+      el.style.pointerEvents = opacity > 0.22 ? 'auto' : 'none';
+    }
+  }, [slotPhotoIndices]);
 
   // Apply transforms to DOM nodes directly in 60fps RAF loop
   useEffect(() => {

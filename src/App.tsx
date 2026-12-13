@@ -59,6 +59,7 @@ export default function App() {
   const [favoritesOnly, setFavoritesOnly] = useState<boolean>(false);
   const [favorites, setFavorites] = useState<Set<string>>(() => new Set());
   const [activeLightboxId, setActiveLightboxId] = useState<string | null>(null);
+  const [lightboxOrderIds, setLightboxOrderIds] = useState<string[] | null>(null);
 
   const [isLoadingFolder, setIsLoadingFolder] = useState<boolean>(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -111,6 +112,7 @@ export default function App() {
       setFavoritesOnly(false);
       setFavorites(new Set());
       setActiveLightboxId(null);
+      setLightboxOrderIds(null);
 
       if (mode === 'guide') {
         setMode('depth');
@@ -164,24 +166,26 @@ export default function App() {
     setFavoritesOnly(false);
     setFavorites(new Set());
     setActiveLightboxId(null);
+    setLightboxOrderIds(null);
     showNotice('Switched back to the curated showcase reel');
   }, [showNotice]);
 
   // Drag-and-drop full Windows folders directly onto the stage
   const handleDragEnter = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
     e.preventDefault();
     dragDepthRef.current += 1;
-    if (e.dataTransfer.types.includes('Files')) {
-      setIsDraggingFiles(true);
-    }
+    setIsDraggingFiles(true);
   }, []);
 
   const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
   }, []);
 
   const handleDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
     e.preventDefault();
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
     if (dragDepthRef.current === 0) {
@@ -191,11 +195,11 @@ export default function App() {
 
   const handleDrop = useCallback(
     async (e: React.DragEvent<HTMLDivElement>) => {
+      if (!e.dataTransfer || !e.dataTransfer.types.includes('Files')) return;
       e.preventDefault();
       dragDepthRef.current = 0;
       setIsDraggingFiles(false);
 
-      if (!e.dataTransfer) return;
       setIsLoadingFolder(true);
       try {
         const result = await loadPhotosFromDrop(e.dataTransfer);
@@ -294,15 +298,24 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (activeLightboxId) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
       const target = e.target as HTMLElement | null;
       if (
         target &&
-        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
       ) {
         return;
       }
 
       if (e.key === ' ' && (mode === 'depth' || mode === 'stream')) {
+        // Allow Space to activate focused buttons/links normally
+        if (target && (target.tagName === 'BUTTON' || target.tagName === 'A' || target.getAttribute('role') === 'button')) {
+          return;
+        }
         e.preventDefault();
         setIsPlaying((prev) => !prev);
       } else if (e.key.toLowerCase() === 's' && (mode === 'depth' || mode === 'stream')) {
@@ -333,6 +346,41 @@ export default function App() {
       return true;
     });
   }, [photos, selectedSubfolder, favoritesOnly, favorites]);
+
+  const lightboxPhotos = useMemo(() => {
+    if (!lightboxOrderIds) return visiblePhotos;
+    const byId = new Map(visiblePhotos.map((p) => [p.id, p]));
+    const ordered: PhotoItem[] = [];
+    for (const id of lightboxOrderIds) {
+      const match = byId.get(id);
+      if (match) ordered.push(match);
+    }
+    return ordered;
+  }, [visiblePhotos, lightboxOrderIds]);
+
+  // Clear or advance lightbox if the active photo was filtered out (e.g., unfavorited while Saved Only is active)
+  useEffect(() => {
+    if (!activeLightboxId) return;
+    const stillExists = lightboxPhotos.some((p) => p.id === activeLightboxId);
+    if (!stillExists) {
+      if (lightboxPhotos.length > 0) {
+        setActiveLightboxId(lightboxPhotos[0].id);
+      } else {
+        setActiveLightboxId(null);
+        setLightboxOrderIds(null);
+      }
+    }
+  }, [activeLightboxId, lightboxPhotos]);
+
+  const handleOpenLightbox = useCallback((photo: PhotoItem, orderedContext?: PhotoItem[]) => {
+    setLightboxOrderIds(orderedContext ? orderedContext.map((p) => p.id) : null);
+    setActiveLightboxId(photo.id);
+  }, []);
+
+  const handleCloseLightbox = useCallback(() => {
+    setActiveLightboxId(null);
+    setLightboxOrderIds(null);
+  }, []);
 
   const isKineticMode = mode === 'depth' || mode === 'stream';
 
@@ -452,7 +500,7 @@ export default function App() {
             density={density}
             favorites={favorites}
             onToggleFavorite={handleToggleFavorite}
-            onSelectPhoto={(p) => setActiveLightboxId(p.id)}
+            onSelectPhoto={handleOpenLightbox}
             onUpdateDimensions={handleUpdateDimensions}
             onOpenFolder={handleSelectFolder}
           />
@@ -466,7 +514,7 @@ export default function App() {
             density={density}
             favorites={favorites}
             onToggleFavorite={handleToggleFavorite}
-            onSelectPhoto={(p) => setActiveLightboxId(p.id)}
+            onSelectPhoto={handleOpenLightbox}
             onUpdateDimensions={handleUpdateDimensions}
             onOpenFolder={handleSelectFolder}
           />
@@ -483,7 +531,7 @@ export default function App() {
             onToggleFavoritesOnly={() => setFavoritesOnly((prev) => !prev)}
             favorites={favorites}
             onToggleFavorite={handleToggleFavorite}
-            onSelectPhoto={(p) => setActiveLightboxId(p.id)}
+            onSelectPhoto={handleOpenLightbox}
             onUpdateDimensions={handleUpdateDimensions}
             onOpenFolder={handleSelectFolder}
           />
@@ -697,10 +745,10 @@ export default function App() {
 
       {/* High-Resolution Inspection Lightbox */}
       <PhotoLightbox
-        photos={visiblePhotos}
+        photos={lightboxPhotos}
         activePhotoId={activeLightboxId}
         favorites={favorites}
-        onClose={() => setActiveLightboxId(null)}
+        onClose={handleCloseLightbox}
         onNavigate={(id) => setActiveLightboxId(id)}
         onToggleFavorite={handleToggleFavorite}
       />

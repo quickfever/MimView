@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Heart,
+  ImageOff,
   Play,
   Pause,
   X,
@@ -31,6 +32,7 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
 }) => {
   const [isZoomed, setIsZoomed] = useState(false);
   const [autoAdvance, setAutoAdvance] = useState(false);
+  const [imgError, setImgError] = useState(false);
 
   const currentIndex = activePhotoId
     ? photos.findIndex((p) => p.id === activePhotoId)
@@ -39,12 +41,18 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
 
   useEffect(() => {
     setIsZoomed(false);
+    setImgError(false);
+    if (!activePhotoId) {
+      setAutoAdvance(false);
+    }
   }, [activePhotoId]);
 
   useEffect(() => {
     if (!photo) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
@@ -178,17 +186,26 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
           </button>
         )}
 
-        <img
-          src={photo.url}
-          alt={photo.title}
-          referrerPolicy="no-referrer"
-          onClick={() => setIsZoomed((prev) => !prev)}
-          className={`rounded-lg shadow-[0_32px_100px_rgba(0,0,0,0.85)] transition-transform duration-300 ${
-            isZoomed
-              ? 'max-w-none cursor-zoom-out scale-100'
-              : 'max-w-full max-h-full object-contain cursor-zoom-in'
-          }`}
-        />
+        {imgError ? (
+          <div className="flex flex-col items-center justify-center gap-3 px-8 py-12 rounded-xl bg-[#121216] border border-white/10 text-center max-w-md">
+            <ImageOff className="w-8 h-8 text-[#7A7A86]" aria-hidden="true" />
+            <p className="font-serif text-lg text-[#F5F5F7]">Unable to display this image</p>
+            <p className="text-xs text-[#9A9AA3] font-mono break-all">{photo.name}</p>
+          </div>
+        ) : (
+          <img
+            src={photo.url}
+            alt={photo.title}
+            referrerPolicy="no-referrer"
+            onError={() => setImgError(true)}
+            onClick={() => setIsZoomed((prev) => !prev)}
+            className={`rounded-lg shadow-[0_32px_100px_rgba(0,0,0,0.85)] transition-transform duration-300 ${
+              isZoomed
+                ? 'max-w-none cursor-zoom-out scale-100'
+                : 'max-w-full max-h-full object-contain cursor-zoom-in'
+            }`}
+          />
+        )}
 
         {photos.length > 1 && (
           <button

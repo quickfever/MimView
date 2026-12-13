@@ -19,6 +19,7 @@ interface DriftStreamStageProps {
 interface LaneCard {
   uid: number;
   photoIndex: number;
+  width: number; // Locked per rendered instance so lazy decoding never shifts visible neighbors
 }
 
 const GAP_PX = 16;
@@ -65,45 +66,58 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
   const photosRef = useRef(photos);
   const densityRef = useRef(density);
 
+  isPlayingRef.current = isPlaying;
+  speedRef.current = speed;
+  photosRef.current = photos;
+  densityRef.current = density;
+
+  const [viewportBucket, setViewportBucket] = useState<number>(() =>
+    typeof window !== 'undefined' ? Math.ceil(window.innerWidth / 320) * 320 : 1440
+  );
   const [lanes, setLanes] = useState<[LaneCard[], LaneCard[], LaneCard[]]>([[], [], []]);
   const lanesRef = useRef<[LaneCard[], LaneCard[], LaneCard[]]>([[], [], []]);
-
-  useEffect(() => {
-    isPlayingRef.current = isPlaying;
-  }, [isPlaying]);
-
-  useEffect(() => {
-    speedRef.current = speed;
-  }, [speed]);
-
-  useEffect(() => {
-    photosRef.current = photos;
-  }, [photos]);
-
-  useEffect(() => {
-    densityRef.current = density;
-  }, [density]);
 
   useEffect(() => {
     lanesRef.current = lanes;
   }, [lanes]);
 
+  // Observe container resizes (e.g. maximizing or entering fullscreen on ultrawide monitors)
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width;
+      if (!width) return;
+      const bucket = Math.ceil(width / 320) * 320;
+      setViewportBucket((prev) => (bucket > prev ? bucket : prev));
+    });
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [photos.length]);
+
   const laneHeights = getLaneHeights(density);
   const photoSignature = useMemo(() => computePhotoSignature(photos), [photos]);
 
-  // Build initial card pools whenever the photo set/order or density changes
+  // Build initial card pools whenever the photo set/order, density, or viewport width grows
   useEffect(() => {
+    hoveredLaneRef.current = null;
     const currentPhotos = photosRef.current;
     if (currentPhotos.length === 0) {
+      lanesRef.current = [[], [], []];
       setLanes([[], [], []]);
       return;
     }
 
-    const viewportW = containerRef.current?.clientWidth || window.innerWidth || 1440;
+    const viewportW = Math.max(
+      containerRef.current?.clientWidth || 0,
+      viewportBucket,
+      1280
+    );
     const targetTrackWidth = viewportW + 1000;
     const heights = getLaneHeights(density);
 
-    // Reset cursor when photo collection or order changes
     globalCursorRef.current = 0;
 
     const pullNextPhotoIndex = () => {
@@ -120,34 +134,28 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
       let filledWidth = 0;
       const cards: LaneCard[] = [];
 
-      // Fill enough cards to exceed viewport width + generous offscreen buffer on both ends
       while (filledWidth < targetTrackWidth || cards.length < 7) {
         const photoIndex = pullNextPhotoIndex();
-        const w = getCardWidth(currentPhotos[photoIndex], rowHeight);
-        cards.push({ uid: uidCounterRef.current++, photoIndex });
-        filledWidth += w + GAP_PX;
+        const width = getCardWidth(currentPhotos[photoIndex], rowHeight);
+        cards.push({ uid: uidCounterRef.current++, photoIndex, width });
+        filledWidth += width + GAP_PX;
       }
 
       nextLanes[laneIdx] = cards;
 
       if (LANE_DIRECTIONS[laneIdx] === 1) {
-        // Right-moving lane starts shifted left by ~2 cards so cards glide cleanly into view from the left edge
-        const firstTwoWidth =
-          getCardWidth(currentPhotos[cards[0].photoIndex], rowHeight) +
-          GAP_PX +
-          getCardWidth(currentPhotos[cards[1].photoIndex], rowHeight) +
-          GAP_PX;
+        const firstTwoWidth = cards[0].width + GAP_PX + cards[1].width + GAP_PX;
         nextOffsets[laneIdx] = -firstTwoWidth;
       } else {
-        // Slight visual stagger between top and bottom left-moving rows
         nextOffsets[laneIdx] = laneIdx === 2 ? -140 : 0;
       }
     }
 
     offsetsRef.current = nextOffsets;
     pendingDeltaRef.current = [0, 0, 0];
+    lanesRef.current = nextLanes;
     setLanes(nextLanes);
-  }, [photoSignature, density]);
+  }, [photoSignature, density, viewportBucket]);
 
   // Apply exact pixel offset compensations synchronously before browser paint when a card recycles
   useLayoutEffect(() => {
@@ -199,20 +207,14 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
             trackEl.style.transform = `translate3d(${offsetsRef.current[laneIdx].toFixed(2)}px, 0, 0)`;
           }
 
-          // Skip triggering another recycle if one is already pending commit
           if (pendingDeltaRef.current[laneIdx] !== 0) continue;
 
-          const rowHeight = heights[laneIdx];
-
           if (dir === -1) {
-            // Left-moving: once the leftmost card clears the left edge, recycle it to the right end with the next folder photo
-            const firstPhoto = currentPhotos[laneCards[0].photoIndex % currentPhotos.length];
-            const firstW = getCardWidth(firstPhoto, rowHeight);
+            const firstW = laneCards[0].width;
             if (-offsetsRef.current[laneIdx] >= firstW + GAP_PX + 24) {
               lanesToRecycle.push({ laneIdx, direction: -1 });
             }
           } else {
-            // Right-moving: once the left buffer runs low, pop the offscreen rightmost card and prepend the next folder photo on the left
             if (offsetsRef.current[laneIdx] >= -32) {
               lanesToRecycle.push({ laneIdx, direction: 1 });
             }
@@ -233,19 +235,24 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
 
             const nextPhotoIdx = globalCursorRef.current % currentPhotos.length;
             globalCursorRef.current = (nextPhotoIdx + 1) % currentPhotos.length;
+            const nextWidth = getCardWidth(currentPhotos[nextPhotoIdx], rowHeight);
 
             if (direction === -1) {
               const removed = list.shift()!;
-              const removedPhoto = currentPhotos[removed.photoIndex % currentPhotos.length];
-              const shiftPx = getCardWidth(removedPhoto, rowHeight) + GAP_PX;
-              pendingDeltaRef.current[laneIdx] += shiftPx;
-              list.push({ uid: uidCounterRef.current++, photoIndex: nextPhotoIdx });
+              pendingDeltaRef.current[laneIdx] += removed.width + GAP_PX;
+              list.push({
+                uid: uidCounterRef.current++,
+                photoIndex: nextPhotoIdx,
+                width: nextWidth,
+              });
             } else {
               list.pop();
-              const incomingPhoto = currentPhotos[nextPhotoIdx];
-              const shiftPx = getCardWidth(incomingPhoto, rowHeight) + GAP_PX;
-              pendingDeltaRef.current[laneIdx] -= shiftPx;
-              list.unshift({ uid: uidCounterRef.current++, photoIndex: nextPhotoIdx });
+              pendingDeltaRef.current[laneIdx] -= nextWidth + GAP_PX;
+              list.unshift({
+                uid: uidCounterRef.current++,
+                photoIndex: nextPhotoIdx,
+                width: nextWidth,
+              });
             }
 
             updated[laneIdx] = list;
@@ -285,6 +292,9 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
   return (
     <div
       ref={containerRef}
+      onMouseLeave={() => {
+        hoveredLaneRef.current = null;
+      }}
       className="relative w-full h-full flex flex-col justify-center gap-4 overflow-hidden py-4 select-none bg-[#08080A]"
       aria-label="Continuous panoramic photo filmstream"
     >
@@ -314,7 +324,6 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
               {laneCards.map((card) => {
                 const photo = photos[card.photoIndex % photos.length];
                 if (!photo) return null;
-                const cardWidth = getCardWidth(photo, rowHeight);
                 const isFav = favorites.has(photo.id);
 
                 return (
@@ -329,7 +338,7 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
                         onSelectPhoto(photo);
                       }
                     }}
-                    style={{ width: `${cardWidth}px`, height: `${rowHeight}px` }}
+                    style={{ width: `${card.width}px`, height: `${rowHeight}px` }}
                     className="group relative shrink-0 rounded-xl overflow-hidden bg-[#121216] ring-1 ring-white/10 hover:ring-[#F2B705]/75 transition-shadow duration-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F2B705]"
                   >
                     <PhotoFrame

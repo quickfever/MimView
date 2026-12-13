@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Heart, Search, ArrowUpDown, FolderOpen, X } from 'lucide-react';
 import { PhotoItem, SortOption } from '../types/photo';
 import { PhotoFrame } from './PhotoFrame';
@@ -14,7 +14,7 @@ interface ContactWallStageProps {
   onToggleFavoritesOnly: () => void;
   favorites: Set<string>;
   onToggleFavorite: (id: string) => void;
-  onSelectPhoto: (photo: PhotoItem) => void;
+  onSelectPhoto: (photo: PhotoItem, orderedContext?: PhotoItem[]) => void;
   onUpdateDimensions: (id: string, width: number, height: number) => void;
   onOpenFolder: () => void;
 }
@@ -59,6 +59,10 @@ export const ContactWallStage: React.FC<ContactWallStageProps> = ({
     }
     return list;
   }, [photos, query, sortBy]);
+
+  useEffect(() => {
+    setVisibleLimit(INITIAL_PAGE_SIZE);
+  }, [folderName, selectedSubfolder, favoritesOnly, query, sortBy]);
 
   const displayedPhotos = filteredPhotos.slice(0, visibleLimit);
 
@@ -193,13 +197,13 @@ export const ContactWallStage: React.FC<ContactWallStageProps> = ({
                     className="break-inside-avoid group"
                   >
                     <div
-                      onClick={() => onSelectPhoto(photo)}
+                      onClick={() => onSelectPhoto(photo, filteredPhotos)}
                       role="button"
                       tabIndex={0}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          onSelectPhoto(photo);
+                          onSelectPhoto(photo, filteredPhotos);
                         }
                       }}
                       className="relative rounded-xl overflow-hidden bg-[#121216] ring-1 ring-white/10 group-hover:ring-[#F2B705]/70 transition-all duration-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F2B705]"

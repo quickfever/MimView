@@ -21,6 +21,7 @@ const MIME_TYPES = {
 };
 
 let staticServer = null;
+let staticServerPort = null;
 
 function startLocalAssetServer(distDir) {
   const resolvedDist = path.resolve(distDir);
@@ -58,6 +59,12 @@ function startLocalAssetServer(distDir) {
 
       fs.stat(filePath, (statErr, stats) => {
         if (statErr || !stats.isFile()) {
+          // Only fall back to index.html for extensionless SPA routes, not missing static assets
+          if (path.extname(relativeTarget)) {
+            res.writeHead(404);
+            res.end('Not Found');
+            return;
+          }
           filePath = path.join(resolvedDist, 'index.html');
         }
 
@@ -96,9 +103,13 @@ function startLocalAssetServer(distDir) {
 }
 
 async function createMainWindow() {
-  const distDir = path.join(__dirname, '..', 'dist');
-  const { server, port } = await startLocalAssetServer(distDir);
-  staticServer = server;
+  if (!staticServer || !staticServerPort) {
+    const distDir = path.join(__dirname, '..', 'dist');
+    const started = await startLocalAssetServer(distDir);
+    staticServer = started.server;
+    staticServerPort = started.port;
+  }
+  const port = staticServerPort;
 
   const win = new BrowserWindow({
     width: 1360,

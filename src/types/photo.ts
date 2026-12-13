@@ -2,7 +2,7 @@ export type GalleryMode = 'depth' | 'stream' | 'wall' | 'guide';
 
 export type DensityLevel = 'sparse' | 'balanced' | 'rich';
 
-export type SortOption = 'date' | 'name' | 'size' | 'shuffle';
+export type SortOption = 'date' | 'name' | 'size';
 
 export interface PhotoItem {
   id: string;

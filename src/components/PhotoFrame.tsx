@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ImageOff } from 'lucide-react';
 
 interface PhotoFrameProps {
@@ -21,6 +21,30 @@ export const PhotoFrame: React.FC<PhotoFrameProps> = ({
   draggable = false,
 }) => {
   const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
+  const [prevSrc, setPrevSrc] = useState(src);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const onNaturalDimensionsRef = useRef(onNaturalDimensions);
+  onNaturalDimensionsRef.current = onNaturalDimensions;
+
+  // Reset status immediately during render whenever src changes on a recycled slot
+  if (src !== prevSrc) {
+    setPrevSrc(src);
+    setStatus('loading');
+  }
+
+  // Handle already-cached images that finish synchronously before onLoad fires
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img) return;
+    if (img.complete) {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        setStatus('loaded');
+        onNaturalDimensionsRef.current?.(img.naturalWidth, img.naturalHeight);
+      } else {
+        setStatus('error');
+      }
+    }
+  }, [src]);
 
   if (status === 'error') {
     return (
@@ -44,6 +68,7 @@ export const PhotoFrame: React.FC<PhotoFrameProps> = ({
         />
       )}
       <img
+        ref={imgRef}
         src={src}
         alt={alt}
         referrerPolicy="no-referrer"
