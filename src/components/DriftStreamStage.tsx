@@ -1,8 +1,9 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Heart, FolderOpen } from 'lucide-react';
 import { DensityLevel, PhotoItem } from '../types/photo';
 import { PhotoFrame } from './PhotoFrame';
 import { computePhotoSignature, formatFileSize } from '../utils/folderLoader';
+import { predecodePhoto } from '../utils/mediaResources';
 
 interface DriftStreamStageProps {
   photos: PhotoItem[];
@@ -19,12 +20,13 @@ interface DriftStreamStageProps {
 interface LaneCard {
   uid: number;
   photoIndex: number;
-  width: number; // Locked per rendered instance so lazy decoding never shifts visible neighbors
+  width: number;
 }
 
 const GAP_PX = 16;
-const LANE_DIRECTIONS: Array<-1 | 1> = [-1, 1, -1]; // left, right, left
-const LANE_BASE_SPEEDS = [46, 36, 52]; // px/sec at 1.0x speed
+const PREDECODE_LOOKAHEAD = 5;
+const LANE_DIRECTIONS: Array<-1 | 1> = [-1, 1, -1];
+const LANE_BASE_SPEEDS = [46, 36, 52];
 
 function getCardWidth(photo: PhotoItem, rowHeight: number): number {
   const clampedRatio = Math.max(0.68, Math.min(1.85, photo.aspectRatio || 4 / 3));
@@ -40,6 +42,76 @@ function getLaneHeights(density: DensityLevel): [number, number, number] {
   ];
 }
 
+interface StreamCardProps {
+  photo: PhotoItem;
+  width: number;
+  height: number;
+  isFav: boolean;
+  onSelectPhoto: (photo: PhotoItem) => void;
+  onToggleFavorite: (id: string) => void;
+  onUpdateDimensions: (id: string, width: number, height: number) => void;
+}
+
+const StreamCard = memo(
+  ({
+    photo,
+    width,
+    height,
+    isFav,
+    onSelectPhoto,
+    onToggleFavorite,
+    onUpdateDimensions,
+  }: StreamCardProps) => {
+    return (
+      <div
+        onClick={() => onSelectPhoto(photo)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelectPhoto(photo);
+          }
+        }}
+        style={{ width: `${width}px`, height: `${height}px` }}
+        className="group relative shrink-0 rounded-xl overflow-hidden bg-[#121216] ring-1 ring-white/10 hover:ring-[#F2B705]/75 transition-shadow duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F2B705]"
+      >
+        <PhotoFrame
+          photo={photo}
+          className="w-full h-full"
+          imgClassName="group-hover:scale-[1.03] transition-transform duration-300"
+          onNaturalDimensions={onUpdateDimensions}
+        />
+
+        {/* Solid-tint heart button avoids expensive per-frame backdrop-blur on streaming lanes */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleFavorite(photo.id);
+          }}
+          aria-label={isFav ? `Unfavorite ${photo.title}` : `Favorite ${photo.title}`}
+          className={`absolute top-2 right-2 w-8 h-8 rounded-lg flex items-center justify-center transition-opacity duration-150 ${
+            isFav
+              ? 'bg-[#08080A]/86 text-[#F2B705] opacity-100'
+              : 'bg-[#08080A]/76 text-white/85 opacity-0 group-hover:opacity-100 hover:text-white'
+          }`}
+        >
+          <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
+        </button>
+
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 pt-10 pb-2.5 px-3 bg-gradient-to-t from-black/85 via-black/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+          <p className="font-serif text-xs text-[#F5F5F7] truncate">{photo.title}</p>
+          <p className="text-[11px] text-[#C4C4CC] font-mono tabular-nums truncate">
+            {photo.folder} · {formatFileSize(photo.size)}
+          </p>
+        </div>
+      </div>
+    );
+  }
+);
+StreamCard.displayName = 'StreamCard';
+
 export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
   photos,
   isPlaying,
@@ -54,7 +126,6 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const trackRefs = useRef<Array<HTMLDivElement | null>>([null, null, null]);
 
-  // Shared cursor across all 3 rows so every photo in the folder streams sequentially without repeats
   const globalCursorRef = useRef<number>(0);
   const uidCounterRef = useRef<number>(1);
   const offsetsRef = useRef<[number, number, number]>([0, -420, 0]);
@@ -65,11 +136,13 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
   const speedRef = useRef(speed);
   const photosRef = useRef(photos);
   const densityRef = useRef(density);
+  const onUpdateDimensionsRef = useRef(onUpdateDimensions);
 
   isPlayingRef.current = isPlaying;
   speedRef.current = speed;
   photosRef.current = photos;
   densityRef.current = density;
+  onUpdateDimensionsRef.current = onUpdateDimensions;
 
   const [viewportBucket, setViewportBucket] = useState<number>(() =>
     typeof window !== 'undefined' ? Math.ceil(window.innerWidth / 320) * 320 : 1440
@@ -81,7 +154,6 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
     lanesRef.current = lanes;
   }, [lanes]);
 
-  // Observe container resizes (e.g. maximizing or entering fullscreen on ultrawide monitors)
   useEffect(() => {
     const el = containerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -100,7 +172,6 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
   const laneHeights = getLaneHeights(density);
   const photoSignature = useMemo(() => computePhotoSignature(photos), [photos]);
 
-  // Build initial card pools whenever the photo set/order, density, or viewport width grows
   useEffect(() => {
     hoveredLaneRef.current = null;
     const currentPhotos = photosRef.current;
@@ -155,9 +226,16 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
     pendingDeltaRef.current = [0, 0, 0];
     lanesRef.current = nextLanes;
     setLanes(nextLanes);
+
+    // Pre-decode upcoming photos right behind the initial lanes
+    for (let k = 0; k < Math.min(PREDECODE_LOOKAHEAD, currentPhotos.length); k++) {
+      predecodePhoto(
+        currentPhotos[(globalCursorRef.current + k) % currentPhotos.length],
+        onUpdateDimensionsRef.current
+      );
+    }
   }, [photoSignature, density, viewportBucket]);
 
-  // Apply exact pixel offset compensations synchronously before browser paint when a card recycles
   useLayoutEffect(() => {
     for (let laneIdx = 0; laneIdx < 3; laneIdx++) {
       if (pendingDeltaRef.current[laneIdx] !== 0) {
@@ -171,7 +249,6 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
     }
   }, [lanes]);
 
-  // 60fps continuous conveyor loop across all 3 lanes
   useEffect(() => {
     if (photos.length === 0) return;
 
@@ -258,6 +335,14 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
             updated[laneIdx] = list;
           }
 
+          // Pre-decode next upcoming photos ahead of the conveyor cursor
+          for (let k = 0; k < Math.min(PREDECODE_LOOKAHEAD, currentPhotos.length); k++) {
+            predecodePhoto(
+              currentPhotos[(globalCursorRef.current + k) % currentPhotos.length],
+              onUpdateDimensionsRef.current
+            );
+          }
+
           lanesRef.current = updated;
           setLanes(updated);
         }
@@ -324,55 +409,18 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
               {laneCards.map((card) => {
                 const photo = photos[card.photoIndex % photos.length];
                 if (!photo) return null;
-                const isFav = favorites.has(photo.id);
 
                 return (
-                  <div
+                  <StreamCard
                     key={card.uid}
-                    onClick={() => onSelectPhoto(photo)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onSelectPhoto(photo);
-                      }
-                    }}
-                    style={{ width: `${card.width}px`, height: `${rowHeight}px` }}
-                    className="group relative shrink-0 rounded-xl overflow-hidden bg-[#121216] ring-1 ring-white/10 hover:ring-[#F2B705]/75 transition-shadow duration-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F2B705]"
-                  >
-                    <PhotoFrame
-                      src={photo.url}
-                      alt={photo.title}
-                      title={photo.title}
-                      className="w-full h-full"
-                      imgClassName="group-hover:scale-[1.03] transition-transform duration-300"
-                      onNaturalDimensions={(w, h) => onUpdateDimensions(photo.id, w, h)}
-                    />
-
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleFavorite(photo.id);
-                      }}
-                      aria-label={isFav ? `Unfavorite ${photo.title}` : `Favorite ${photo.title}`}
-                      className={`absolute top-2 right-2 w-8 h-8 rounded-lg flex items-center justify-center backdrop-blur-md transition-opacity duration-150 ${
-                        isFav
-                          ? 'bg-[#08080A]/80 text-[#F2B705] opacity-100'
-                          : 'bg-[#08080A]/65 text-white/80 opacity-0 group-hover:opacity-100 hover:text-white'
-                      }`}
-                    >
-                      <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
-                    </button>
-
-                    <div className="pointer-events-none absolute inset-x-0 bottom-0 pt-10 pb-2.5 px-3 bg-gradient-to-t from-black/85 via-black/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200">
-                      <p className="font-serif text-xs text-[#F5F5F7] truncate">{photo.title}</p>
-                      <p className="text-[11px] text-[#C4C4CC] font-mono tabular-nums truncate">
-                        {photo.folder} · {formatFileSize(photo.size)}
-                      </p>
-                    </div>
-                  </div>
+                    photo={photo}
+                    width={card.width}
+                    height={rowHeight}
+                    isFav={favorites.has(photo.id)}
+                    onSelectPhoto={onSelectPhoto}
+                    onToggleFavorite={onToggleFavorite}
+                    onUpdateDimensions={onUpdateDimensions}
+                  />
                 );
               })}
             </div>
@@ -380,7 +428,6 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
         );
       })}
 
-      {/* Soft left/right edge fade masks */}
       <div
         className="pointer-events-none absolute inset-y-0 left-0 w-20 bg-gradient-to-r from-[#08080A] to-transparent"
         aria-hidden="true"

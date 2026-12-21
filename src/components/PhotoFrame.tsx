@@ -1,50 +1,71 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import { ImageOff } from 'lucide-react';
+import { PhotoItem } from '../types/photo';
+import { acquirePhotoUrl, releasePhotoUrl } from '../utils/mediaResources';
 
 interface PhotoFrameProps {
-  src: string;
-  alt: string;
-  title?: string;
+  photo: PhotoItem;
+  alt?: string;
   className?: string;
   imgClassName?: string;
-  onNaturalDimensions?: (width: number, height: number) => void;
+  loading?: 'lazy' | 'eager';
+  onNaturalDimensions?: (photoId: string, width: number, height: number) => void;
   draggable?: boolean;
 }
 
-export const PhotoFrame: React.FC<PhotoFrameProps> = ({
-  src,
+const PhotoFrameInner: React.FC<PhotoFrameProps> = ({
+  photo,
   alt,
-  title,
   className = '',
   imgClassName = '',
+  loading = 'eager',
   onNaturalDimensions,
   draggable = false,
 }) => {
+  const isLazy = Boolean(photo.isLazyFile && photo.file);
+  const [lazySrc, setLazySrc] = useState<string>('');
   const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
-  const [prevSrc, setPrevSrc] = useState(src);
+  const [prevPhotoId, setPrevPhotoId] = useState<string>(photo.id);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const onNaturalDimensionsRef = useRef(onNaturalDimensions);
   onNaturalDimensionsRef.current = onNaturalDimensions;
 
-  // Reset status immediately during render whenever src changes on a recycled slot
-  if (src !== prevSrc) {
-    setPrevSrc(src);
+  const effectiveSrc = isLazy ? lazySrc : photo.url;
+  const displayAlt = alt ?? photo.title;
+
+  // Reset status immediately during render when a pooled slot switches to a new photo
+  if (photo.id !== prevPhotoId) {
+    setPrevPhotoId(photo.id);
     setStatus('loading');
+    if (isLazy) {
+      setLazySrc('');
+    }
   }
 
-  // Handle already-cached images that finish synchronously before onLoad fires
+  // Acquire ref-counted lazy Blob URL only while this frame is mounted
   useEffect(() => {
+    if (!isLazy) return;
+    const allocated = acquirePhotoUrl(photo);
+    setLazySrc(allocated);
+    return () => {
+      releasePhotoUrl(photo.id);
+    };
+  }, [photo.id, isLazy]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Handle already-cached / pre-decoded images that complete synchronously
+  useEffect(() => {
+    if (!effectiveSrc) return;
     const img = imgRef.current;
     if (!img) return;
     if (img.complete) {
       if (img.naturalWidth > 0 && img.naturalHeight > 0) {
         setStatus('loaded');
-        onNaturalDimensionsRef.current?.(img.naturalWidth, img.naturalHeight);
+        onNaturalDimensionsRef.current?.(photo.id, img.naturalWidth, img.naturalHeight);
       } else {
         setStatus('error');
       }
     }
-  }, [src]);
+  }, [effectiveSrc, photo.id]);
 
   if (status === 'error') {
     return (
@@ -53,7 +74,7 @@ export const PhotoFrame: React.FC<PhotoFrameProps> = ({
       >
         <ImageOff className="w-6 h-6 text-[#64646E]" aria-hidden="true" />
         <span className="text-xs font-medium text-[#A4A4AE] truncate max-w-full">
-          {title || alt}
+          {photo.title || displayAlt}
         </span>
       </div>
     );
@@ -67,25 +88,41 @@ export const PhotoFrame: React.FC<PhotoFrameProps> = ({
           aria-hidden="true"
         />
       )}
-      <img
-        ref={imgRef}
-        src={src}
-        alt={alt}
-        referrerPolicy="no-referrer"
-        decoding="async"
-        draggable={draggable}
-        onLoad={(e) => {
-          setStatus('loaded');
-          const img = e.currentTarget;
-          if (onNaturalDimensions && img.naturalWidth > 0 && img.naturalHeight > 0) {
-            onNaturalDimensions(img.naturalWidth, img.naturalHeight);
-          }
-        }}
-        onError={() => setStatus('error')}
-        className={`w-full h-full object-cover transition-opacity duration-300 ${
-          status === 'loaded' ? 'opacity-100' : 'opacity-0'
-        } ${imgClassName}`}
-      />
+      {effectiveSrc && (
+        <img
+          ref={imgRef}
+          src={effectiveSrc}
+          alt={displayAlt}
+          loading={loading}
+          referrerPolicy="no-referrer"
+          decoding="async"
+          draggable={draggable}
+          onLoad={(e) => {
+            setStatus('loaded');
+            const img = e.currentTarget;
+            if (onNaturalDimensionsRef.current && img.naturalWidth > 0 && img.naturalHeight > 0) {
+              onNaturalDimensionsRef.current(photo.id, img.naturalWidth, img.naturalHeight);
+            }
+          }}
+          onError={() => setStatus('error')}
+          className={`w-full h-full object-cover transition-opacity duration-200 ${
+            status === 'loaded' ? 'opacity-100' : 'opacity-0'
+          } ${imgClassName}`}
+        />
+      )}
     </div>
   );
 };
+
+export const PhotoFrame = memo(PhotoFrameInner, (prev, next) => {
+  return (
+    prev.photo.id === next.photo.id &&
+    prev.photo.url === next.photo.url &&
+    prev.photo.title === next.photo.title &&
+    prev.className === next.className &&
+    prev.imgClassName === next.imgClassName &&
+    prev.loading === next.loading &&
+    prev.draggable === next.draggable &&
+    prev.onNaturalDimensions === next.onNaturalDimensions
+  );
+});

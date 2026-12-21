@@ -55,9 +55,9 @@ const WINDOWS_DELIVERY_PATHS = [
   {
     num: '02.',
     approach: 'Native Windows Desktop App (Tauri v2 + Rust)',
-    footprint: '~8 MB .exe · Uses Windows WebView2',
+    footprint: '~3–8 MB .exe · Uses Windows WebView2',
     details:
-      'Wrap this exact React kinetic gallery inside Tauri. Rust scans 50,000+ local photos in milliseconds, generates a disk-backed thumbnail cache in AppData so RAW/HEIC/4K files never stutter, watches your Pictures folder for new files live, and adds an "Open in MimView" Windows Explorer context menu item.',
+      'MimView ships natively on Tauri v2. Its Rust backend scans nested local folders rapidly and streams full original-quality images straight from disk via the scoped asset protocol—no thumbnail downscaling, no re-encoding, and no bundled Chromium bloat.',
   },
   {
     num: '03.',

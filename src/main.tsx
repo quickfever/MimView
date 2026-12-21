@@ -1,4 +1,7 @@
 import {createRoot} from 'react-dom/client';
+import '@fontsource-variable/outfit';
+import '@fontsource-variable/fraunces';
+import '@fontsource-variable/jetbrains-mono';
 import App from './App.tsx';
 import './index.css';
 

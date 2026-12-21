@@ -12,6 +12,11 @@ import {
 } from 'lucide-react';
 import { PhotoItem } from '../types/photo';
 import { formatFileSize, formatPhotoDate } from '../utils/folderLoader';
+import {
+  acquirePhotoUrl,
+  predecodePhoto,
+  releasePhotoUrl,
+} from '../utils/mediaResources';
 
 interface PhotoLightboxProps {
   photos: PhotoItem[];
@@ -20,6 +25,7 @@ interface PhotoLightboxProps {
   onClose: () => void;
   onNavigate: (photoId: string) => void;
   onToggleFavorite: (id: string) => void;
+  onUpdateDimensions?: (photoId: string, width: number, height: number) => void;
 }
 
 export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
@@ -29,23 +35,55 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
   onClose,
   onNavigate,
   onToggleFavorite,
+  onUpdateDimensions,
 }) => {
   const [isZoomed, setIsZoomed] = useState(false);
   const [autoAdvance, setAutoAdvance] = useState(false);
   const [imgError, setImgError] = useState(false);
+  const [lazySrc, setLazySrc] = useState('');
 
   const currentIndex = activePhotoId
     ? photos.findIndex((p) => p.id === activePhotoId)
     : -1;
   const photo = currentIndex >= 0 ? photos[currentIndex] : null;
+  const isLazy = Boolean(photo?.isLazyFile && photo?.file);
+  const effectiveSrc = photo ? (isLazy ? lazySrc : photo.url) : '';
 
   useEffect(() => {
     setIsZoomed(false);
     setImgError(false);
     if (!activePhotoId) {
       setAutoAdvance(false);
+      setLazySrc('');
     }
   }, [activePhotoId]);
+
+  // Acquire full-quality lazy Blob URL for the active photo and pre-decode neighbors
+  useEffect(() => {
+    if (!photo) return;
+    let released = false;
+
+    if (photo.isLazyFile && photo.file) {
+      const url = acquirePhotoUrl(photo);
+      setLazySrc(url);
+    } else {
+      setLazySrc('');
+    }
+
+    if (photos.length > 1) {
+      const next = photos[(currentIndex + 1) % photos.length];
+      const prev = photos[(currentIndex - 1 + photos.length) % photos.length];
+      predecodePhoto(next, onUpdateDimensions);
+      predecodePhoto(prev, onUpdateDimensions);
+    }
+
+    return () => {
+      if (photo.isLazyFile && photo.file && !released) {
+        released = true;
+        releasePhotoUrl(photo.id);
+      }
+    };
+  }, [photo?.id, currentIndex, photos, onUpdateDimensions]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!photo) return;
@@ -180,7 +218,7 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
             type="button"
             onClick={goPrev}
             aria-label="Previous photograph"
-            className="fixed left-4 md:left-6 top-1/2 -translate-y-1/2 z-10 w-11 h-11 rounded-full bg-[#121216]/85 hover:bg-[#1E1E26] border border-white/12 text-[#F5F5F7] flex items-center justify-center backdrop-blur-md transition-colors"
+            className="fixed left-4 md:left-6 top-1/2 -translate-y-1/2 z-10 w-11 h-11 rounded-full bg-[#121216]/90 hover:bg-[#1E1E26] border border-white/12 text-[#F5F5F7] flex items-center justify-center transition-colors"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
@@ -192,11 +230,17 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
             <p className="font-serif text-lg text-[#F5F5F7]">Unable to display this image</p>
             <p className="text-xs text-[#9A9AA3] font-mono break-all">{photo.name}</p>
           </div>
-        ) : (
+        ) : effectiveSrc ? (
           <img
-            src={photo.url}
+            src={effectiveSrc}
             alt={photo.title}
             referrerPolicy="no-referrer"
+            onLoad={(e) => {
+              const img = e.currentTarget;
+              if (onUpdateDimensions && img.naturalWidth > 0 && img.naturalHeight > 0) {
+                onUpdateDimensions(photo.id, img.naturalWidth, img.naturalHeight);
+              }
+            }}
             onError={() => setImgError(true)}
             onClick={() => setIsZoomed((prev) => !prev)}
             className={`rounded-lg shadow-[0_32px_100px_rgba(0,0,0,0.85)] transition-transform duration-300 ${
@@ -205,14 +249,14 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
                 : 'max-w-full max-h-full object-contain cursor-zoom-in'
             }`}
           />
-        )}
+        ) : null}
 
         {photos.length > 1 && (
           <button
             type="button"
             onClick={goNext}
             aria-label="Next photograph"
-            className="fixed right-4 md:right-6 top-1/2 -translate-y-1/2 z-10 w-11 h-11 rounded-full bg-[#121216]/85 hover:bg-[#1E1E26] border border-white/12 text-[#F5F5F7] flex items-center justify-center backdrop-blur-md transition-colors"
+            className="fixed right-4 md:right-6 top-1/2 -translate-y-1/2 z-10 w-11 h-11 rounded-full bg-[#121216]/90 hover:bg-[#1E1E26] border border-white/12 text-[#F5F5F7] flex items-center justify-center transition-colors"
           >
             <ChevronRight className="w-5 h-5" />
           </button>

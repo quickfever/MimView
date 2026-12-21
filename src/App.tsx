@@ -13,11 +13,15 @@ import {
 import { DensityLevel, FolderLoadResult, GalleryMode, PhotoItem } from './types/photo';
 import { SAMPLE_FOLDER_NAME, SAMPLE_PHOTOS } from './data/samplePhotos';
 import {
+  isTauriRuntime,
+  loadPathsTauri,
   loadPhotosFromDrop,
   loadPhotosFromFileList,
   pickLocalFolderNative,
+  pickLocalFolderTauri,
   revokePhotoObjectUrls,
 } from './utils/folderLoader';
+import { clearAllPhotoUrls } from './utils/mediaResources';
 import { DepthEmergeStage } from './components/DepthEmergeStage';
 import { DriftStreamStage } from './components/DriftStreamStage';
 import { ContactWallStage } from './components/ContactWallStage';
@@ -73,17 +77,21 @@ export default function App() {
   const dragDepthRef = useRef<number>(0);
   const noticeTimerRef = useRef<number | null>(null);
   const hudTimerRef = useRef<number | null>(null);
+  const pendingDimsRef = useRef<Map<string, { w: number; h: number }>>(new Map());
+  const flushDimsTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     photosRef.current = photos;
   }, [photos]);
 
-  // Clean up object URLs on unmount
+  // Clean up object URLs and timers on unmount
   useEffect(() => {
     return () => {
       revokePhotoObjectUrls(photosRef.current);
+      clearAllPhotoUrls();
       if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
       if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
+      if (flushDimsTimerRef.current) window.clearTimeout(flushDimsTimerRef.current);
     };
   }, []);
 
@@ -102,8 +110,10 @@ export default function App() {
         return;
       }
 
-      // Revoke old local blob URLs before replacing
+      // Revoke old local blob URLs and clear pending dimension updates before replacing
       revokePhotoObjectUrls(photosRef.current);
+      clearAllPhotoUrls();
+      pendingDimsRef.current.clear();
 
       setPhotos(result.photos);
       setFolderName(result.folderName);
@@ -128,6 +138,14 @@ export default function App() {
   const handleSelectFolder = useCallback(async () => {
     setIsLoadingFolder(true);
     try {
+      if (isTauriRuntime()) {
+        const result = await pickLocalFolderTauri();
+        if (result) {
+          applyLoadedFolder(result);
+        }
+        return;
+      }
+
       const result = await pickLocalFolderNative();
       if (result) {
         applyLoadedFolder(result);
@@ -159,6 +177,8 @@ export default function App() {
 
   const handleResetToSample = useCallback(() => {
     revokePhotoObjectUrls(photosRef.current);
+    clearAllPhotoUrls();
+    pendingDimsRef.current.clear();
     setPhotos(SAMPLE_PHOTOS);
     setFolderName(SAMPLE_FOLDER_NAME);
     setIsLocalFolder(false);
@@ -169,6 +189,59 @@ export default function App() {
     setLightboxOrderIds(null);
     showNotice('Switched back to the curated showcase reel');
   }, [showNotice]);
+
+  // Native Windows Explorer drag-and-drop listener inside Tauri v2
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+
+    (async () => {
+      try {
+        const { getCurrentWebview } = await import('@tauri-apps/api/webview');
+        const webview = getCurrentWebview();
+        const detach = await webview.onDragDropEvent(async (event) => {
+          const payload = event.payload;
+          if (payload.type === 'enter' || payload.type === 'over') {
+            setIsDraggingFiles(true);
+          } else if (payload.type === 'leave') {
+            setIsDraggingFiles(false);
+          } else if (payload.type === 'drop') {
+            setIsDraggingFiles(false);
+            if (payload.paths && payload.paths.length > 0) {
+              setIsLoadingFolder(true);
+              try {
+                const result = await loadPathsTauri(payload.paths);
+                if (active) {
+                  applyLoadedFolder(result);
+                }
+              } catch {
+                if (active) {
+                  showNotice('Unable to read dropped folder. Try Select Folder instead.');
+                }
+              } finally {
+                if (active) {
+                  setIsLoadingFolder(false);
+                }
+              }
+            }
+          }
+        });
+        if (active) {
+          unlisten = detach;
+        } else {
+          detach();
+        }
+      } catch {
+        // Fallback silently if webview drag-drop API is unavailable
+      }
+    })();
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [applyLoadedFolder, showNotice]);
 
   // Drag-and-drop full Windows folders directly onto the stage
   const handleDragEnter = useCallback((e: React.DragEvent<HTMLDivElement>) => {
@@ -213,19 +286,41 @@ export default function App() {
     [applyLoadedFolder, showNotice]
   );
 
-  // Lazy aspect ratio & resolution update as images decode
+  // Batch natural dimension updates into a single state update every ~150ms
   const handleUpdateDimensions = useCallback((id: string, width: number, height: number) => {
     if (width <= 0 || height <= 0) return;
-    const ratio = width / height;
-    setPhotos((prev) => {
-      const idx = prev.findIndex((p) => p.id === id);
-      if (idx === -1) return prev;
-      const existing = prev[idx];
-      if (existing.width === width && existing.height === height) return prev;
-      const next = [...prev];
-      next[idx] = { ...existing, width, height, aspectRatio: ratio };
-      return next;
-    });
+    pendingDimsRef.current.set(id, { w: width, h: height });
+
+    if (flushDimsTimerRef.current !== null) return;
+    flushDimsTimerRef.current = window.setTimeout(() => {
+      flushDimsTimerRef.current = null;
+      const updates = pendingDimsRef.current;
+      if (updates.size === 0) return;
+      const batch = new Map(updates);
+      updates.clear();
+
+      setPhotos((prev) => {
+        let changed = false;
+        let next = prev;
+        for (let i = 0; i < prev.length; i++) {
+          const item = prev[i];
+          const dims = batch.get(item.id);
+          if (!dims) continue;
+          if (item.width === dims.w && item.height === dims.h) continue;
+          if (!changed) {
+            next = prev.slice();
+            changed = true;
+          }
+          next[i] = {
+            ...item,
+            width: dims.w,
+            height: dims.h,
+            aspectRatio: dims.w / dims.h,
+          };
+        }
+        return changed ? next : prev;
+      });
+    }, 150);
   }, []);
 
   const handleToggleFavorite = useCallback((id: string) => {
@@ -751,6 +846,7 @@ export default function App() {
         onClose={handleCloseLightbox}
         onNavigate={(id) => setActiveLightboxId(id)}
         onToggleFavorite={handleToggleFavorite}
+        onUpdateDimensions={handleUpdateDimensions}
       />
     </div>
   );

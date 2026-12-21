@@ -8,7 +8,7 @@ Point MimView at any local folder—or drag a folder straight from Windows Explo
 
 ![Windows x64](https://img.shields.io/badge/Windows-64--bit-08080A?style=flat-square&logo=windows&logoColor=F2B705)
 ![100% Local](https://img.shields.io/badge/Privacy-100%25_Local-08080A?style=flat-square&labelColor=16161C&color=F2B705)
-![Electron + React](https://img.shields.io/badge/Built_with-Electron_%2B_React-08080A?style=flat-square&labelColor=16161C&color=F2B705)
+![Tauri v2 + React](https://img.shields.io/badge/Built_with-Tauri_v2_%2B_React-08080A?style=flat-square&labelColor=16161C&color=F2B705)
 
 </div>
 
@@ -28,10 +28,11 @@ https://github.com/user-attachments/assets/d4bac5e9-bc9f-432c-8857-3d8959459c2b
 
 ## Highlights
 
-- **100% Private & Offline** — Reads images directly from your local Windows folders (including nested subfolders). Nothing is ever uploaded.
-- **Built for Large Archives** — Uses fixed GPU-composited DOM pools so folders with thousands of photos stay smooth at 60fps without memory spikes.
+- **100% Private & Offline** — Reads images directly from your local Windows folders (including nested subfolders) with bundled offline fonts. Nothing is ever uploaded.
+- **Full Original Image Quality** — Streams untouched originals straight from disk in the desktop app via Tauri v2 with zero lossy re-encoding or thumbnail downscaling.
+- **Lightweight & Fast (~3–8 MB EXE)** — Built on Tauri v2 + Windows WebView2 instead of bundled Chromium, paired with offscreen pre-decoding, lazy URL windowing, memoized cards, and fixed GPU-composited DOM pools for smooth 60fps playback.
 - **Drag-and-Drop Ready** — Drop any folder or set of photos straight from Windows Explorer onto the window.
-- **High-Resolution Lightbox** — Click any moving photo to inspect it full-frame with zoom, slideshow playback, and one-key favorite curation.
+- **High-Resolution Lightbox** — Click any moving photo to inspect it full-frame with zoom, slideshow playback, neighbor pre-decoding, and one-key favorite curation.
 - **Fullscreen Exhibition Mode** — Controls automatically fade away after 3.5 seconds of mouse stillness for an unobstructed display.
 
 ---
@@ -55,8 +56,8 @@ https://github.com/user-attachments/assets/d4bac5e9-bc9f-432c-8857-3d8959459c2b
 
 Download the latest build from the **[Releases](../../releases)** page (or from the **Actions** tab → **Build Windows EXE** → **Artifacts**):
 
-- **`MimView Setup <version>.exe`** — Standard Windows installer with custom install directory, Desktop shortcut, and Start Menu shortcut.
-- **`MimView-<version>-Portable.exe`** — Standalone single-file `.exe` you can double-click and run immediately with no installation.
+- **`MimView_<version>_x64-setup.exe`** — Lightweight Tauri v2 Windows installer (~3–8 MB) with Start Menu and Desktop shortcuts.
+- **`MimView-<version>-Portable.exe`** — Standalone `.exe` you can double-click and run immediately with no installation (uses Windows WebView2, preinstalled on Windows 11 and modern Windows 10).
 
 > **Windows SmartScreen note:** Because these community builds are not signed with a paid Microsoft code-signing certificate, Windows Defender may display a *"Windows protected your PC"* prompt on first launch. Click **More info → Run anyway** to open MimView.
 
@@ -81,8 +82,9 @@ npm install
 npm run dev
 ```
 
-To build a Windows `.exe` locally on a Windows machine:
+To run the Tauri v2 desktop app or build a Windows `.exe` locally on a Windows machine (requires [Rust](https://rustup.rs/)):
 
 ```bash
+npm run tauri dev
 npm run dist:win
 ```

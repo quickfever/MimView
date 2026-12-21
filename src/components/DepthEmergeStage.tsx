@@ -1,13 +1,14 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from 'react';
+import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { Heart, Maximize2, FolderOpen } from 'lucide-react';
 import { DensityLevel, PhotoItem } from '../types/photo';
 import { PhotoFrame } from './PhotoFrame';
 import { computePhotoSignature, formatFileSize } from '../utils/folderLoader';
+import { predecodePhoto } from '../utils/mediaResources';
 
 interface DepthEmergeStageProps {
   photos: PhotoItem[];
   isPlaying: boolean;
-  speed: number; // 0.3 to 2.5
+  speed: number;
   density: DensityLevel;
   favorites: Set<string>;
   onToggleFavorite: (id: string) => void;
@@ -29,6 +30,7 @@ interface DepthSlot {
 const Z_MIN = -1550;
 const Z_MAX = 420;
 const Z_SPAN = Z_MAX - Z_MIN;
+const PREDECODE_LOOKAHEAD = 4;
 
 const DENSITY_SLOT_COUNT: Record<DensityLevel, number> = {
   sparse: 7,
@@ -36,7 +38,6 @@ const DENSITY_SLOT_COUNT: Record<DensityLevel, number> = {
   rich: 16,
 };
 
-// Balanced 12 spatial anchors distributed around the frame to prevent center pile-ups
 const SPATIAL_LANES: Array<[number, number]> = [
   [-0.31, -0.22],
   [0.29, -0.19],
@@ -54,7 +55,6 @@ const SPATIAL_LANES: Array<[number, number]> = [
 
 function computeLanePosition(laneIdx: number, jitterSeed: number): { xRatio: number; yRatio: number; tiltZ: number } {
   const [baseX, baseY] = SPATIAL_LANES[laneIdx % SPATIAL_LANES.length];
-  // Deterministic lightweight jitter
   const s1 = Math.sin(jitterSeed * 12.9898) * 43758.5453;
   const r1 = s1 - Math.floor(s1) - 0.5;
   const s2 = Math.sin(jitterSeed * 78.233) * 24634.6345;
@@ -66,6 +66,103 @@ function computeLanePosition(laneIdx: number, jitterSeed: number): { xRatio: num
     tiltZ: (r1 + r2) * 2.4,
   };
 }
+
+interface DepthCardProps {
+  slotIndex: number;
+  photo: PhotoItem;
+  isFav: boolean;
+  isHovered: boolean;
+  setCardRef: (slotIndex: number, el: HTMLDivElement | null) => void;
+  onHoverEnter: (slotIndex: number) => void;
+  onHoverLeave: (slotIndex: number) => void;
+  onSelectPhoto: (photo: PhotoItem) => void;
+  onToggleFavorite: (id: string) => void;
+  onUpdateDimensions: (id: string, width: number, height: number) => void;
+}
+
+const DepthCard = memo(
+  ({
+    slotIndex,
+    photo,
+    isFav,
+    isHovered,
+    setCardRef,
+    onHoverEnter,
+    onHoverLeave,
+    onSelectPhoto,
+    onToggleFavorite,
+    onUpdateDimensions,
+  }: DepthCardProps) => {
+    const isPortrait = photo.aspectRatio < 0.92;
+    const isWide = photo.aspectRatio > 1.48;
+    const frameWidth = isPortrait ? 250 : isWide ? 390 : 320;
+    const frameHeight = Math.round(frameWidth / Math.max(0.65, Math.min(1.85, photo.aspectRatio)));
+
+    return (
+      <div
+        ref={(el) => setCardRef(slotIndex, el)}
+        onMouseEnter={() => onHoverEnter(slotIndex)}
+        onMouseLeave={() => onHoverLeave(slotIndex)}
+        onClick={() => onSelectPhoto(photo)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelectPhoto(photo);
+          }
+        }}
+        aria-label={`Inspect ${photo.title}`}
+        style={{
+          width: `${frameWidth}px`,
+          height: `${frameHeight}px`,
+        }}
+        className={`group absolute rounded-xl overflow-hidden bg-[#111115] will-change-transform cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F2B705] focus-visible:outline-offset-2 ${
+          isHovered
+            ? 'ring-1 ring-[#F2B705]/80 shadow-[0_20px_46px_rgba(0,0,0,0.72)]'
+            : 'ring-1 ring-white/12 shadow-[0_14px_30px_rgba(0,0,0,0.52)]'
+        }`}
+      >
+        <PhotoFrame
+          photo={photo}
+          className="w-full h-full"
+          onNaturalDimensions={onUpdateDimensions}
+        />
+
+        {/* Crisp solid-tint heart button (no per-frame backdrop blur for smoother 3D GPU compositing) */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleFavorite(photo.id);
+          }}
+          aria-label={isFav ? `Remove ${photo.title} from favorites` : `Save ${photo.title} to favorites`}
+          className={`absolute top-2.5 right-2.5 w-9 h-9 rounded-lg flex items-center justify-center transition-opacity duration-150 ${
+            isFav
+              ? 'bg-[#08080A]/86 text-[#F2B705] opacity-100'
+              : 'bg-[#08080A]/76 text-white/85 opacity-0 group-hover:opacity-100 hover:text-white'
+          }`}
+        >
+          <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+        </button>
+
+        {/* Measured scrim caption on hover */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 pt-12 pb-3 px-3.5 bg-gradient-to-t from-black/85 via-black/45 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-end justify-between gap-3">
+          <div className="min-w-0">
+            <p className="font-serif text-sm text-[#F5F5F7] truncate leading-snug">
+              {photo.title}
+            </p>
+            <p className="text-[11px] text-[#C4C4CC] font-mono tabular-nums truncate mt-0.5">
+              {photo.folder} · {formatFileSize(photo.size)}
+            </p>
+          </div>
+          <Maximize2 className="w-3.5 h-3.5 text-[#F2B705] shrink-0 mb-0.5" aria-hidden="true" />
+        </div>
+      </div>
+    );
+  }
+);
+DepthCard.displayName = 'DepthCard';
 
 export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
   photos,
@@ -88,28 +185,37 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
   const seedCounterRef = useRef<number>(1);
   const hoveredSlotRef = useRef<number | null>(null);
   const [hoveredSlotId, setHoveredSlotId] = useState<number | null>(null);
-
-  // Track which photo index is assigned to each slot for React rendering
   const [slotPhotoIndices, setSlotPhotoIndices] = useState<number[]>([]);
 
-  // Mouse parallax targets
   const mouseTargetRef = useRef({ x: 0, y: 0 });
   const mouseCurrentRef = useRef({ x: 0, y: 0 });
   const wheelImpulseRef = useRef(0);
 
-  // Mutable refs for RAF loop so it doesn't restart on slider drag
   const isPlayingRef = useRef(isPlaying);
   const speedRef = useRef(speed);
-  const photosLenRef = useRef(photos.length);
-  photosLenRef.current = photos.length;
+  const photosRef = useRef(photos);
+  const onUpdateDimensionsRef = useRef(onUpdateDimensions);
 
-  useEffect(() => {
-    isPlayingRef.current = isPlaying;
-  }, [isPlaying]);
+  isPlayingRef.current = isPlaying;
+  speedRef.current = speed;
+  photosRef.current = photos;
+  onUpdateDimensionsRef.current = onUpdateDimensions;
 
-  useEffect(() => {
-    speedRef.current = speed;
-  }, [speed]);
+  const setCardRef = useCallback((slotIndex: number, el: HTMLDivElement | null) => {
+    cardRefs.current[slotIndex] = el;
+  }, []);
+
+  const handleCardHoverEnter = useCallback((slotIndex: number) => {
+    hoveredSlotRef.current = slotIndex;
+    setHoveredSlotId(slotIndex);
+  }, []);
+
+  const handleCardHoverLeave = useCallback((slotIndex: number) => {
+    if (hoveredSlotRef.current === slotIndex) {
+      hoveredSlotRef.current = null;
+      setHoveredSlotId(null);
+    }
+  }, []);
 
   const photoSignature = useMemo(() => computePhotoSignature(photos), [photos]);
 
@@ -118,7 +224,8 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
     hoveredSlotRef.current = null;
     setHoveredSlotId(null);
 
-    const count = photosLenRef.current;
+    const currentPhotos = photosRef.current;
+    const count = currentPhotos.length;
     if (count === 0) {
       slotsRef.current = [];
       setSlotPhotoIndices([]);
@@ -147,9 +254,17 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
     slotsRef.current = initialSlots;
     nextPhotoCursorRef.current = slotCount % count;
     setSlotPhotoIndices(indices);
+
+    // Pre-decode the first few upcoming photos ahead of the active tunnel slots
+    for (let k = 0; k < Math.min(PREDECODE_LOOKAHEAD, count); k++) {
+      predecodePhoto(
+        currentPhotos[(nextPhotoCursorRef.current + k) % count],
+        onUpdateDimensionsRef.current
+      );
+    }
   }, [photoSignature, slotCount]);
 
-  // Position newly mounted cards synchronously before first paint so they never flash stacked in the center
+  // Position newly mounted cards synchronously before first paint
   useLayoutEffect(() => {
     const stageEl = stageRef.current;
     const stageW = stageEl ? stageEl.clientWidth : 1280;
@@ -177,7 +292,7 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
     }
   }, [slotPhotoIndices]);
 
-  // Apply transforms to DOM nodes directly in 60fps RAF loop
+  // 60fps direct-transform RAF loop
   useEffect(() => {
     if (photos.length === 0) return;
 
@@ -192,11 +307,17 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
       const rawDt = Math.min((now - lastTime) / 1000, 0.06);
       lastTime = now;
 
+      const currentPhotos = photosRef.current;
+      const len = currentPhotos.length;
+      if (len === 0) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+
       const stageEl = stageRef.current;
       const stageW = stageEl ? stageEl.clientWidth : 1280;
       const stageH = stageEl ? stageEl.clientHeight : 760;
 
-      // Smooth mouse parallax interpolation
       mouseCurrentRef.current.x += (mouseTargetRef.current.x - mouseCurrentRef.current.x) * 0.06;
       mouseCurrentRef.current.y += (mouseTargetRef.current.y - mouseCurrentRef.current.y) * 0.06;
 
@@ -206,11 +327,9 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
         cameraRef.current.style.transform = `rotateX(${rotX.toFixed(3)}deg) rotateY(${rotY.toFixed(3)}deg)`;
       }
 
-      // Compute z advancement
       const hoverSlowdown = hoveredSlotRef.current !== null ? 0.14 : 1;
       const autoVelocity = isPlayingRef.current && !prefersReduced ? 175 * speedRef.current * hoverSlowdown : 0;
 
-      // Decay manual wheel scrub impulse smoothly
       const scrubDelta = wheelImpulseRef.current * 0.22;
       wheelImpulseRef.current *= 0.82;
       if (Math.abs(wheelImpulseRef.current) < 0.2) wheelImpulseRef.current = 0;
@@ -228,11 +347,10 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
           slot.z += dz;
         }
 
-        // Recycle card if it passed behind the viewer
         if (slot.z > Z_MAX) {
           slot.z = Z_MIN + ((slot.z - Z_MAX) % Z_SPAN);
-          const nextIdx = nextPhotoCursorRef.current % photosLenRef.current;
-          nextPhotoCursorRef.current = (nextIdx + 1) % photosLenRef.current;
+          const nextIdx = nextPhotoCursorRef.current % len;
+          nextPhotoCursorRef.current = (nextIdx + 1) % len;
           slot.photoIndex = nextIdx;
           slot.laneIndex = (slot.laneIndex + 5) % SPATIAL_LANES.length;
           const pos = computeLanePosition(slot.laneIndex, seedCounterRef.current++);
@@ -240,20 +358,29 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
           slot.yRatio = pos.yRatio;
           slot.tiltZ = pos.tiltZ;
           recycledAny = true;
+
+          // Pre-decode upcoming photos offscreen before they recycle in
+          for (let k = 0; k < Math.min(PREDECODE_LOOKAHEAD, len); k++) {
+            predecodePhoto(
+              currentPhotos[(nextPhotoCursorRef.current + k) % len],
+              onUpdateDimensionsRef.current
+            );
+          }
         } else if (slot.z < Z_MIN) {
-          // Support reverse wheel scrubbing cleanly
           slot.z = Z_MAX - ((Z_MIN - slot.z) % Z_SPAN);
-          const prevIdx =
-            (nextPhotoCursorRef.current - 1 + photosLenRef.current) % photosLenRef.current;
+          const prevIdx = (nextPhotoCursorRef.current - 1 + len) % len;
           nextPhotoCursorRef.current = prevIdx;
           slot.photoIndex = prevIdx;
           recycledAny = true;
+          predecodePhoto(
+            currentPhotos[(prevIdx - 1 + len) % len],
+            onUpdateDimensionsRef.current
+          );
         }
 
         updatedIndices.push(slot.photoIndex);
 
-        // Compute opacity envelope
-        const progress = (slot.z - Z_MIN) / Z_SPAN; // 0 (far) -> 1 (past camera)
+        const progress = (slot.z - Z_MIN) / Z_SPAN;
         let opacity = 1;
         if (progress < 0.18) {
           opacity = progress / 0.18;
@@ -341,7 +468,6 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
       }}
       aria-label="3D emerging photo gallery stage"
     >
-      {/* Subtle optical vanishing crosshair lines — whisper quiet */}
       <div
         className="pointer-events-none absolute inset-0 opacity-[0.04]"
         style={{
@@ -352,7 +478,6 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
         aria-hidden="true"
       />
 
-      {/* 3D Camera Container */}
       <div
         ref={cameraRef}
         className="absolute inset-0 flex items-center justify-center will-change-transform"
@@ -362,92 +487,24 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
           const photo = photos[photoIdx % photos.length];
           if (!photo) return null;
 
-          const isPortrait = photo.aspectRatio < 0.92;
-          const isWide = photo.aspectRatio > 1.48;
-          const frameWidth = isPortrait ? 250 : isWide ? 390 : 320;
-          const frameHeight = Math.round(frameWidth / Math.max(0.65, Math.min(1.85, photo.aspectRatio)));
-          const isFav = favorites.has(photo.id);
-          const isHovered = hoveredSlotId === slotIndex;
-
           return (
-            <div
+            <DepthCard
               key={slotIndex}
-              ref={(el) => {
-                cardRefs.current[slotIndex] = el;
-              }}
-              onMouseEnter={() => {
-                hoveredSlotRef.current = slotIndex;
-                setHoveredSlotId(slotIndex);
-              }}
-              onMouseLeave={() => {
-                if (hoveredSlotRef.current === slotIndex) {
-                  hoveredSlotRef.current = null;
-                  setHoveredSlotId(null);
-                }
-              }}
-              onClick={() => onSelectPhoto(photo)}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onSelectPhoto(photo);
-                }
-              }}
-              aria-label={`Inspect ${photo.title}`}
-              style={{
-                width: `${frameWidth}px`,
-                height: `${frameHeight}px`,
-              }}
-              className={`group absolute rounded-xl overflow-hidden bg-[#111115] will-change-transform cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F2B705] focus-visible:outline-offset-2 transition-shadow duration-200 ${
-                isHovered
-                  ? 'ring-1 ring-[#F2B705]/80 shadow-[0_32px_90px_rgba(0,0,0,0.85)]'
-                  : 'ring-1 ring-white/12 shadow-[0_24px_64px_rgba(0,0,0,0.7)]'
-              }`}
-            >
-              <PhotoFrame
-                src={photo.url}
-                alt={photo.title}
-                title={photo.title}
-                className="w-full h-full"
-                onNaturalDimensions={(w, h) => onUpdateDimensions(photo.id, w, h)}
-              />
-
-              {/* Quiet top-right favorite button shown on hover or when favorited */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleFavorite(photo.id);
-                }}
-                aria-label={isFav ? `Remove ${photo.title} from favorites` : `Save ${photo.title} to favorites`}
-                className={`absolute top-2.5 right-2.5 w-9 h-9 rounded-lg flex items-center justify-center backdrop-blur-md transition-all duration-150 ${
-                  isFav
-                    ? 'bg-[#08080A]/80 text-[#F2B705] opacity-100'
-                    : 'bg-[#08080A]/65 text-white/80 opacity-0 group-hover:opacity-100 hover:text-white'
-                }`}
-              >
-                <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
-              </button>
-
-              {/* Measured scrim caption on hover */}
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 pt-12 pb-3 px-3.5 bg-gradient-to-t from-black/85 via-black/45 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-end justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="font-serif text-sm text-[#F5F5F7] truncate leading-snug">
-                    {photo.title}
-                  </p>
-                  <p className="text-[11px] text-[#C4C4CC] font-mono tabular-nums truncate mt-0.5">
-                    {photo.folder} · {formatFileSize(photo.size)}
-                  </p>
-                </div>
-                <Maximize2 className="w-3.5 h-3.5 text-[#F2B705] shrink-0 mb-0.5" aria-hidden="true" />
-              </div>
-            </div>
+              slotIndex={slotIndex}
+              photo={photo}
+              isFav={favorites.has(photo.id)}
+              isHovered={hoveredSlotId === slotIndex}
+              setCardRef={setCardRef}
+              onHoverEnter={handleCardHoverEnter}
+              onHoverLeave={handleCardHoverLeave}
+              onSelectPhoto={onSelectPhoto}
+              onToggleFavorite={onToggleFavorite}
+              onUpdateDimensions={onUpdateDimensions}
+            />
           );
         })}
       </div>
 
-      {/* Subtle edge vignette to deepen the darkroom tunnel */}
       <div
         className="pointer-events-none absolute inset-0"
         style={{

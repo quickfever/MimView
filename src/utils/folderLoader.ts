@@ -25,6 +25,29 @@ const RENDERABLE_MIME_TYPES = new Set([
   'image/vnd.microsoft.icon',
 ]);
 
+interface NativePhotoRecord {
+  id: string;
+  name: string;
+  path: string;
+  folder: string;
+  relativePath: string;
+  size: number;
+  lastModified: number;
+}
+
+interface NativeFolderScanResult {
+  folderName: string;
+  photos: NativePhotoRecord[];
+  skippedCount: number;
+}
+
+export function isTauriRuntime(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    '__TAURI_INTERNALS__' in window
+  );
+}
+
 export function hasHiddenOrSystemPath(pathStr: string): boolean {
   const segments = pathStr.replace(/\\/g, '/').split('/').filter(Boolean);
   return segments.some(
@@ -85,12 +108,82 @@ export function revokePhotoObjectUrls(photos: PhotoItem[]): void {
   }
 }
 
-function buildPhotoItem(file: File, relativePath: string, rootFolderName: string, index: number): PhotoItem {
+function mapNativeScanResult(
+  scan: NativeFolderScanResult,
+  convertFileSrc: (path: string) => string
+): FolderLoadResult {
+  const photos: PhotoItem[] = scan.photos.map((entry) => ({
+    id: entry.id,
+    name: entry.name,
+    title: cleanPhotoTitle(entry.name),
+    url: convertFileSrc(entry.path),
+    isTauriAsset: true,
+    isLazyFile: false,
+    isObjectUrl: false,
+    folder: entry.folder,
+    relativePath: entry.relativePath,
+    size: entry.size,
+    lastModified: entry.lastModified,
+    aspectRatio: 4 / 3,
+  }));
+
+  photos.sort((a, b) => b.lastModified - a.lastModified);
+
+  return {
+    folderName: scan.folderName,
+    photos,
+    skippedCount: scan.skippedCount,
+  };
+}
+
+/**
+ * Opens a native Windows folder dialog via Tauri v2, registers it with the
+ * asset protocol scope, and recursively scans image metadata in Rust.
+ */
+export async function pickLocalFolderTauri(): Promise<FolderLoadResult | null> {
+  const [{ open }, { invoke, convertFileSrc }] = await Promise.all([
+    import('@tauri-apps/plugin-dialog'),
+    import('@tauri-apps/api/core'),
+  ]);
+
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title: 'Select Photo Folder',
+  });
+
+  if (!selected || Array.isArray(selected)) {
+    return null;
+  }
+
+  const scan = await invoke<NativeFolderScanResult>('scan_local_folder', {
+    path: selected,
+  });
+
+  return mapNativeScanResult(scan, convertFileSrc);
+}
+
+/**
+ * Scans native Windows file or folder paths dropped from Windows Explorer inside Tauri v2.
+ */
+export async function loadPathsTauri(paths: string[]): Promise<FolderLoadResult> {
+  const { invoke, convertFileSrc } = await import('@tauri-apps/api/core');
+  const scan = await invoke<NativeFolderScanResult>('scan_dropped_paths', {
+    paths,
+  });
+  return mapNativeScanResult(scan, convertFileSrc);
+}
+
+function buildPhotoItem(
+  file: File,
+  relativePath: string,
+  rootFolderName: string,
+  index: number
+): PhotoItem {
   const normalized = relativePath.replace(/\\/g, '/');
   const segments = normalized.split('/').filter(Boolean);
   let subfolder = rootFolderName;
   if (segments.length > 2) {
-    // RootFolder/Subfolder/.../file.jpg
     subfolder = segments.slice(1, -1).join(' / ');
   } else if (segments.length === 2) {
     subfolder = segments[0];
@@ -100,13 +193,16 @@ function buildPhotoItem(file: File, relativePath: string, rootFolderName: string
     id: `local-${index}-${file.name}-${file.lastModified}-${file.size}`,
     name: file.name,
     title: cleanPhotoTitle(file.name),
-    url: URL.createObjectURL(file),
+    // Keep url empty until a visible frame acquires a Blob URL lazily via mediaResources.
+    url: '',
+    file,
+    isLazyFile: true,
+    isObjectUrl: false,
     folder: subfolder,
     relativePath: normalized || file.name,
     size: file.size,
     lastModified: file.lastModified || Date.now(),
     aspectRatio: 4 / 3,
-    isObjectUrl: true,
   };
 }
 
@@ -156,7 +252,7 @@ interface WindowWithDirectoryPicker extends Window {
 }
 
 /**
- * Attempts to open a native local folder picker via the File System Access API.
+ * Attempts to open a native local folder picker via the browser File System Access API.
  * Returns null if cancelled, or throws `'FALLBACK_REQUIRED'` if unsupported or blocked in an iframe.
  */
 export async function pickLocalFolderNative(): Promise<FolderLoadResult | null> {
@@ -165,7 +261,6 @@ export async function pickLocalFolderNative(): Promise<FolderLoadResult | null> 
     throw new Error('FALLBACK_REQUIRED');
   }
 
-  // Cross-origin iframes block showDirectoryPicker with SecurityError; check proactively too.
   let dirHandle: DirectoryHandleLike;
   try {
     dirHandle = await win.showDirectoryPicker({ mode: 'read' });
@@ -184,7 +279,6 @@ export async function pickLocalFolderNative(): Promise<FolderLoadResult | null> 
   async function walk(handle: DirectoryHandleLike, prefix: string): Promise<void> {
     if (!handle.entries) return;
     for await (const [entryName, entry] of handle.entries()) {
-      // Skip hidden/system directories like .git, __MACOSX, or $RECYCLE.BIN
       if (hasHiddenOrSystemPath(entryName)) continue;
       const nextPath = `${prefix}/${entryName}`;
       if (entry.kind === 'directory') {
@@ -248,7 +342,7 @@ function readAllDirectoryEntries(reader: {
 }
 
 /**
- * Recursively loads images from drag-and-drop DataTransfer items (supports full Windows folders).
+ * Recursively loads images from browser drag-and-drop DataTransfer items (supports full Windows folders).
  */
 export async function loadPhotosFromDrop(dataTransfer: DataTransfer): Promise<FolderLoadResult> {
   const items = Array.from(dataTransfer.items || []);
@@ -331,4 +425,3 @@ export function computePhotoSignature(photos: PhotoItem[]): string {
   }
   return `${photos.length}:${hash >>> 0}`;
 }
-

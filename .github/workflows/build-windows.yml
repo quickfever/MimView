@@ -38,6 +38,14 @@ jobs:
         with:
           node-version: "24"
 
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
       - name: Resolve release metadata and version
         id: meta
         shell: pwsh
@@ -53,6 +61,9 @@ jobs:
             $tag = $env:REF_NAME.Trim()
           }
 
+          $pkg = Get-Content -Path "package.json" -Raw | ConvertFrom-Json
+          $resolvedVersion = [string]$pkg.version
+
           if ($tag -ne "") {
             if ($tag -match '\s') {
               Write-Error "Release tag cannot contain spaces: $tag"
@@ -61,7 +72,25 @@ jobs:
 
             $semver = $tag -replace '^[vV]', ''
             if ($semver -match '^\d+\.\d+\.\d+([-.+][0-9A-Za-z.-]+)?$') {
+              $resolvedVersion = $semver
               npm version $semver --no-git-tag-version --allow-same-version
+
+              # Sync Tauri v2 config version
+              $tauriConfPath = "src-tauri/tauri.conf.json"
+              $tauriConf = Get-Content -Path $tauriConfPath -Raw | ConvertFrom-Json
+              $tauriConf.version = $semver
+              $tauriConf | ConvertTo-Json -Depth 20 | Set-Content -Path $tauriConfPath -Encoding utf8
+
+              # Sync Cargo.toml package version
+              $cargoPath = "src-tauri/Cargo.toml"
+              $cargoText = Get-Content -Path $cargoPath -Raw
+              $cargoUpdated = [regex]::Replace(
+                $cargoText,
+                '(?ms)(\[package\].*?^version\s*=\s*")[^"]+(")',
+                "`${1}$semver`${2}",
+                1
+              )
+              Set-Content -Path $cargoPath -Value $cargoUpdated -Encoding utf8 -NoNewline
             }
 
             "release_tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
@@ -71,17 +100,41 @@ jobs:
             "should_release=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
 
+          "app_version=$resolvedVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
       - name: Install web dependencies
         run: npm install
 
-      - name: Build production web bundle
-        run: npm run build
+      - name: Build Tauri v2 Windows installer and portable EXE
+        run: npx tauri build --bundles nsis
 
-      - name: Install latest Electron packager
-        run: npm install --save-dev electron@latest electron-builder@latest
+      - name: Stage Windows EXE files
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.app_version }}
+        run: |
+          New-Item -ItemType Directory -Force -Path "release" | Out-Null
+          Remove-Item -Path "release\*.exe" -Force -ErrorAction SilentlyContinue
 
-      - name: Package Windows installer and portable EXE
-        run: npx electron-builder --win --config electron-builder.json --publish never
+          $nsisDir = "src-tauri\target\release\bundle\nsis"
+          $installers = @(Get-ChildItem -Path $nsisDir -Filter "*.exe" -ErrorAction SilentlyContinue)
+          if ($installers.Count -eq 0) {
+            Write-Error "No NSIS installer found in $nsisDir"
+            exit 1
+          }
+          foreach ($inst in $installers) {
+            Copy-Item -Path $inst.FullName -Destination "release\$($inst.Name)" -Force
+          }
+
+          $portableSrc = "src-tauri\target\release\mimview.exe"
+          if (-not (Test-Path $portableSrc)) {
+            Write-Error "Portable binary not found at $portableSrc"
+            exit 1
+          }
+          $portableDest = "release\MimView-$($env:APP_VERSION)-Portable.exe"
+          Copy-Item -Path $portableSrc -Destination $portableDest -Force
+
+          Get-ChildItem -Path "release\*.exe" | Format-Table Name, Length -AutoSize
 
       - name: Upload Windows EXE artifacts
         uses: actions/upload-artifact@v7

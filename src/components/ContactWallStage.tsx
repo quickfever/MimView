@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Heart, Search, ArrowUpDown, FolderOpen, X } from 'lucide-react';
 import { PhotoItem, SortOption } from '../types/photo';
 import { PhotoFrame } from './PhotoFrame';
@@ -21,6 +21,73 @@ interface ContactWallStageProps {
 
 const INITIAL_PAGE_SIZE = 60;
 
+interface WallTileProps {
+  photo: PhotoItem;
+  isFav: boolean;
+  onOpen: (photo: PhotoItem) => void;
+  onToggleFavorite: (id: string) => void;
+  onUpdateDimensions: (id: string, width: number, height: number) => void;
+}
+
+const WallTile = memo(
+  ({ photo, isFav, onOpen, onToggleFavorite, onUpdateDimensions }: WallTileProps) => {
+    return (
+      <article className="break-inside-avoid group">
+        <div
+          onClick={() => onOpen(photo)}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onOpen(photo);
+            }
+          }}
+          className="relative rounded-xl overflow-hidden bg-[#121216] ring-1 ring-white/10 group-hover:ring-[#F2B705]/70 transition-shadow duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F2B705]"
+          style={{ aspectRatio: `${photo.aspectRatio}` }}
+        >
+          <PhotoFrame
+            photo={photo}
+            loading="lazy"
+            className="w-full h-full"
+            imgClassName="group-hover:scale-[1.02] transition-transform duration-300"
+            onNaturalDimensions={onUpdateDimensions}
+          />
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleFavorite(photo.id);
+            }}
+            aria-label={isFav ? `Remove ${photo.title} from saved` : `Save ${photo.title}`}
+            className={`absolute top-2.5 right-2.5 w-9 h-9 rounded-lg flex items-center justify-center transition-opacity duration-150 ${
+              isFav
+                ? 'bg-[#08080A]/86 text-[#F2B705] opacity-100'
+                : 'bg-[#08080A]/76 text-white/85 opacity-0 group-hover:opacity-100 hover:text-white'
+            }`}
+          >
+            <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+          </button>
+        </div>
+
+        <div className="pt-2.5 px-0.5 flex items-baseline justify-between gap-3">
+          <h2 className="font-serif text-sm text-[#F5F5F7] truncate">{photo.title}</h2>
+          <span className="text-[11px] text-[#8E8E98] font-mono tabular-nums whitespace-nowrap shrink-0">
+            {photo.width && photo.height
+              ? `${photo.width}×${photo.height}`
+              : formatFileSize(photo.size)}
+          </span>
+        </div>
+        <p className="px-0.5 text-xs text-[#7E7E88] truncate">
+          {photo.folder} · {formatPhotoDate(photo.lastModified)}
+        </p>
+      </article>
+    );
+  }
+);
+WallTile.displayName = 'WallTile';
+
 export const ContactWallStage: React.FC<ContactWallStageProps> = ({
   photos,
   folderName,
@@ -38,6 +105,7 @@ export const ContactWallStage: React.FC<ContactWallStageProps> = ({
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>('date');
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_PAGE_SIZE);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   const filteredPhotos = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -60,16 +128,45 @@ export const ContactWallStage: React.FC<ContactWallStageProps> = ({
     return list;
   }, [photos, query, sortBy]);
 
+  const filteredPhotosRef = useRef(filteredPhotos);
+  filteredPhotosRef.current = filteredPhotos;
+
+  const handleOpenTile = useCallback(
+    (photo: PhotoItem) => {
+      onSelectPhoto(photo, filteredPhotosRef.current);
+    },
+    [onSelectPhoto]
+  );
+
   useEffect(() => {
     setVisibleLimit(INITIAL_PAGE_SIZE);
   }, [folderName, selectedSubfolder, favoritesOnly, query, sortBy]);
+
+  // Progressive infinite loading as the user scrolls near the bottom
+  const hasMore = visibleLimit < filteredPhotos.length;
+  useEffect(() => {
+    if (!hasMore || typeof IntersectionObserver === 'undefined') return;
+    const node = sentinelRef.current;
+    if (!node) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleLimit((prev) => prev + INITIAL_PAGE_SIZE);
+        }
+      },
+      { rootMargin: '600px' }
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, filteredPhotos.length]);
 
   const displayedPhotos = filteredPhotos.slice(0, visibleLimit);
 
   return (
     <div className="w-full h-full overflow-y-auto bg-[#08080A]">
       <div className="max-w-[1440px] mx-auto px-6 md:px-10 pt-8 pb-24">
-        {/* Clean Editorial Header & Filter Bar */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-6 border-b border-white/10">
           <div>
             <p className="text-xs text-[#9A9AA3] font-mono tabular-nums mb-1.5">
@@ -82,7 +179,6 @@ export const ContactWallStage: React.FC<ContactWallStageProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {/* Search by filename */}
             <div className="relative min-w-[220px] flex-1 sm:flex-initial">
               <Search
                 className="w-4 h-4 text-[#8E8E98] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -108,7 +204,6 @@ export const ContactWallStage: React.FC<ContactWallStageProps> = ({
               )}
             </div>
 
-            {/* Sort selector */}
             <label className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-[#D2D2DA] bg-[#121216] border border-white/10 rounded-lg">
               <ArrowUpDown className="w-3.5 h-3.5 text-[#8E8E98]" aria-hidden="true" />
               <select
@@ -123,7 +218,6 @@ export const ContactWallStage: React.FC<ContactWallStageProps> = ({
               </select>
             </label>
 
-            {/* Favorites filter button */}
             <button
               type="button"
               onClick={onToggleFavoritesOnly}
@@ -139,7 +233,6 @@ export const ContactWallStage: React.FC<ContactWallStageProps> = ({
           </div>
         </div>
 
-        {/* Subfolder filter tabs (only rendered when multiple subfolders exist) */}
         {subfolders.length > 1 && (
           <div className="flex items-center gap-1.5 overflow-x-auto py-4 border-b border-white/8">
             <button
@@ -170,7 +263,6 @@ export const ContactWallStage: React.FC<ContactWallStageProps> = ({
           </div>
         )}
 
-        {/* Masonry Grid */}
         {displayedPhotos.length === 0 ? (
           <div className="py-24 text-center">
             <p className="font-serif text-xl text-[#F5F5F7] mb-2">No matching photographs</p>
@@ -189,73 +281,20 @@ export const ContactWallStage: React.FC<ContactWallStageProps> = ({
         ) : (
           <>
             <div className="mt-8 columns-1 sm:columns-2 lg:columns-3 xl:columns-4 gap-5 space-y-5">
-              {displayedPhotos.map((photo) => {
-                const isFav = favorites.has(photo.id);
-                return (
-                  <article
-                    key={photo.id}
-                    className="break-inside-avoid group"
-                  >
-                    <div
-                      onClick={() => onSelectPhoto(photo, filteredPhotos)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          onSelectPhoto(photo, filteredPhotos);
-                        }
-                      }}
-                      className="relative rounded-xl overflow-hidden bg-[#121216] ring-1 ring-white/10 group-hover:ring-[#F2B705]/70 transition-all duration-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F2B705]"
-                      style={{ aspectRatio: `${photo.aspectRatio}` }}
-                    >
-                      <PhotoFrame
-                        src={photo.url}
-                        alt={photo.title}
-                        title={photo.title}
-                        className="w-full h-full"
-                        imgClassName="group-hover:scale-[1.02] transition-transform duration-300"
-                        onNaturalDimensions={(w, h) => onUpdateDimensions(photo.id, w, h)}
-                      />
-
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleFavorite(photo.id);
-                        }}
-                        aria-label={isFav ? `Remove ${photo.title} from saved` : `Save ${photo.title}`}
-                        className={`absolute top-2.5 right-2.5 w-9 h-9 rounded-lg flex items-center justify-center backdrop-blur-md transition-opacity duration-150 ${
-                          isFav
-                            ? 'bg-[#08080A]/80 text-[#F2B705] opacity-100'
-                            : 'bg-[#08080A]/65 text-white/80 opacity-0 group-hover:opacity-100 hover:text-white'
-                        }`}
-                      >
-                        <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
-                      </button>
-                    </div>
-
-                    {/* Zero-pill quiet editorial metadata below each print */}
-                    <div className="pt-2.5 px-0.5 flex items-baseline justify-between gap-3">
-                      <h2 className="font-serif text-sm text-[#F5F5F7] truncate">
-                        {photo.title}
-                      </h2>
-                      <span className="text-[11px] text-[#8E8E98] font-mono tabular-nums whitespace-nowrap shrink-0">
-                        {photo.width && photo.height
-                          ? `${photo.width}×${photo.height}`
-                          : formatFileSize(photo.size)}
-                      </span>
-                    </div>
-                    <p className="px-0.5 text-xs text-[#7E7E88] truncate">
-                      {photo.folder} · {formatPhotoDate(photo.lastModified)}
-                    </p>
-                  </article>
-                );
-              })}
+              {displayedPhotos.map((photo) => (
+                <WallTile
+                  key={photo.id}
+                  photo={photo}
+                  isFav={favorites.has(photo.id)}
+                  onOpen={handleOpenTile}
+                  onToggleFavorite={onToggleFavorite}
+                  onUpdateDimensions={onUpdateDimensions}
+                />
+              ))}
             </div>
 
-            {visibleLimit < filteredPhotos.length && (
-              <div className="mt-12 flex justify-center">
+            {hasMore && (
+              <div ref={sentinelRef} className="mt-12 flex justify-center">
                 <button
                   type="button"
                   onClick={() => setVisibleLimit((prev) => prev + INITIAL_PAGE_SIZE)}
