@@ -1,4 +1,4 @@
-export type GalleryMode = 'depth' | 'stream' | 'wall' | 'guide';
+export type GalleryMode = 'depth' | 'stream' | 'wall' | 'favorites' | 'guide';
 
 export type DensityLevel = 'sparse' | 'balanced' | 'rich';
 

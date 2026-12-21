@@ -42,6 +42,9 @@ const PhotoFrameInner: React.FC<PhotoFrameProps> = ({
   const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>(() =>
     shouldUseBitmapPipeline(photo) && hasCachedCardBitmap(photo.id) ? 'loaded' : 'loading'
   );
+  const [wasCached, setWasCached] = useState<boolean>(
+    () => shouldUseBitmapPipeline(photo) && hasCachedCardBitmap(photo.id)
+  );
   const [prevPhotoId, setPrevPhotoId] = useState<string>(photo.id);
 
   const displayAlt = alt ?? photo.title;
@@ -52,8 +55,10 @@ const PhotoFrameInner: React.FC<PhotoFrameProps> = ({
   if (photo.id !== prevPhotoId) {
     setPrevPhotoId(photo.id);
     const nextCanBitmap = shouldUseBitmapPipeline(photo);
+    const cachedHit = nextCanBitmap && hasCachedCardBitmap(photo.id);
     setUseFallbackImg(!nextCanBitmap);
-    setStatus(nextCanBitmap && hasCachedCardBitmap(photo.id) ? 'loaded' : 'loading');
+    setWasCached(cachedHit);
+    setStatus(cachedHit ? 'loaded' : 'loading');
     setLazySrc(nextCanBitmap ? '' : peekPhotoUrl(photo));
   }
 
@@ -90,6 +95,7 @@ const PhotoFrameInner: React.FC<PhotoFrameProps> = ({
       if (!entry) {
         // Fall back seamlessly to direct <img> URL if ImageBitmap decoding isn't supported for this file
         setUseFallbackImg(true);
+        setWasCached(false);
         setStatus('loading');
         return;
       }
@@ -157,11 +163,13 @@ const PhotoFrameInner: React.FC<PhotoFrameProps> = ({
     );
   }
 
+  const revealClass = wasCached ? '' : 'transition-opacity duration-150 ease-out';
+
   return (
-    <div ref={containerRef} className={`relative overflow-hidden bg-[#121216] ${className}`}>
+    <div ref={containerRef} className={`relative overflow-hidden bg-[#111115] ${className}`}>
       {status === 'loading' && (
         <div
-          className="absolute inset-0 bg-gradient-to-br from-[#16161C] via-[#121216] to-[#0C0C0F]"
+          className="absolute inset-0 bg-gradient-to-br from-[#18181F] via-[#121217] to-[#0D0D11]"
           aria-hidden="true"
         />
       )}
@@ -171,7 +179,7 @@ const PhotoFrameInner: React.FC<PhotoFrameProps> = ({
           ref={canvasRef}
           role="img"
           aria-label={displayAlt}
-          className={`w-full h-full object-cover ${
+          className={`w-full h-full object-cover ${revealClass} ${
             status === 'loaded' ? 'opacity-100' : 'opacity-0'
           } ${imgClassName}`}
         />
@@ -194,7 +202,7 @@ const PhotoFrameInner: React.FC<PhotoFrameProps> = ({
               }
             }}
             onError={() => setStatus('error')}
-            className={`w-full h-full object-cover ${
+            className={`w-full h-full object-cover ${revealClass} ${
               status === 'loaded' ? 'opacity-100' : 'opacity-0'
             } ${imgClassName}`}
           />

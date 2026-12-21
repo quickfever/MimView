@@ -117,10 +117,10 @@ const DepthCard = memo(
           width: `${frameWidth}px`,
           height: `${frameHeight}px`,
         }}
-        className={`group absolute rounded-xl overflow-hidden bg-[#111115] will-change-transform cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F2B705] focus-visible:outline-offset-2 ${
+        className={`group absolute rounded-[6px] overflow-hidden bg-[#111115] will-change-transform cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F5F5F7] focus-visible:outline-offset-2 ${
           isHovered
-            ? 'ring-1 ring-[#F2B705]/80 shadow-[0_20px_46px_rgba(0,0,0,0.72)]'
-            : 'ring-1 ring-white/12 shadow-[0_14px_30px_rgba(0,0,0,0.52)]'
+            ? 'ring-1 ring-[#F5F5F7]/85 shadow-[0_24px_60px_rgba(0,0,0,0.82)]'
+            : 'ring-1 ring-white/[0.11] shadow-[0_14px_32px_rgba(0,0,0,0.56)]'
         }`}
       >
         <PhotoFrame
@@ -128,7 +128,13 @@ const DepthCard = memo(
           className="w-full h-full"
         />
 
-        {/* Crisp solid-tint heart button (no per-frame backdrop blur for smoother 3D GPU compositing) */}
+        {/* Subtle inner print-edge sheen */}
+        <div
+          className="pointer-events-none absolute inset-0 rounded-[6px] ring-1 ring-inset ring-white/[0.06]"
+          aria-hidden="true"
+        />
+
+        {/* Crisp solid-tint heart button */}
         <button
           type="button"
           onClick={(e) => {
@@ -136,17 +142,17 @@ const DepthCard = memo(
             onToggleFavorite(photo.id);
           }}
           aria-label={isFav ? `Remove ${photo.title} from favorites` : `Save ${photo.title} to favorites`}
-          className={`absolute top-2.5 right-2.5 w-9 h-9 rounded-lg flex items-center justify-center transition-opacity duration-150 ${
+          className={`absolute top-2.5 right-2.5 w-8 h-8 rounded-[5px] flex items-center justify-center transition-opacity duration-150 ${
             isFav
               ? 'bg-[#08080A]/86 text-[#F2B705] opacity-100'
               : 'bg-[#08080A]/76 text-white/85 opacity-0 group-hover:opacity-100 hover:text-white'
           }`}
         >
-          <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+          <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
         </button>
 
         {/* Measured scrim caption on hover */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 pt-12 pb-3 px-3.5 bg-gradient-to-t from-black/85 via-black/45 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-end justify-between gap-3">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 pt-12 pb-3 px-3.5 bg-gradient-to-t from-black/88 via-black/48 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-end justify-between gap-3">
           <div className="min-w-0">
             <p className="font-serif text-sm text-[#F5F5F7] truncate leading-snug">
               {photo.title}
@@ -155,7 +161,7 @@ const DepthCard = memo(
               {photo.folder} · {formatFileSize(photo.size)}
             </p>
           </div>
-          <Maximize2 className="w-3.5 h-3.5 text-[#F2B705] shrink-0 mb-0.5" aria-hidden="true" />
+          <Maximize2 className="w-3.5 h-3.5 text-[#F5F5F7]/85 shrink-0 mb-0.5" aria-hidden="true" />
         </div>
       </div>
     );
@@ -376,6 +382,8 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
         }
         if (isHovered) {
           opacity = 1;
+        } else if (hoveredSlotRef.current !== null) {
+          opacity *= 0.62;
         }
 
         const el = cardRefs.current[i];
@@ -431,7 +439,7 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
         <button
           type="button"
           onClick={onOpenFolder}
-          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium bg-[#F2B705] text-[#08080A] rounded-lg hover:bg-[#f6c52e] transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium bg-[#F5F5F7] text-[#08080A] rounded-[6px] hover:bg-white transition-colors whitespace-nowrap shrink-0"
         >
           <FolderOpen className="w-4 h-4" />
           Select Local Folder
@@ -456,7 +464,12 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
       aria-label="3D emerging photo gallery stage"
     >
       <div
-        className="pointer-events-none absolute inset-0 opacity-[0.04]"
+        className="pointer-events-none absolute inset-0 darkroom-grain opacity-[0.032]"
+        aria-hidden="true"
+      />
+
+      <div
+        className="pointer-events-none absolute inset-0 opacity-[0.03]"
         style={{
           backgroundImage:
             'radial-gradient(circle at center, rgba(255,255,255,0.6) 0.5px, transparent 0.5px)',

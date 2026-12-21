@@ -9,6 +9,7 @@ import {
   Minimize,
   RotateCcw,
   Upload,
+  HelpCircle,
 } from 'lucide-react';
 import { DensityLevel, FolderLoadResult, GalleryMode, PhotoItem } from './types/photo';
 import { SAMPLE_FOLDER_NAME, SAMPLE_PHOTOS } from './data/samplePhotos';
@@ -33,7 +34,7 @@ const NAV_ITEMS: Array<{ id: GalleryMode; label: string }> = [
   { id: 'depth', label: 'Depth Emerge' },
   { id: 'stream', label: 'Drift Stream' },
   { id: 'wall', label: 'Contact Wall' },
-  { id: 'guide', label: 'Windows Guide' },
+  { id: 'favorites', label: 'Favorites' },
 ];
 
 const DENSITY_OPTIONS: Array<{ id: DensityLevel; label: string }> = [
@@ -404,16 +405,28 @@ export default function App() {
     });
   }, [photos, selectedSubfolder, favoritesOnly, favorites]);
 
+  const favoritePhotos = useMemo(() => {
+    return photos.filter((photo) => {
+      if (!favorites.has(photo.id)) return false;
+      if (selectedSubfolder !== 'all' && photo.folder !== selectedSubfolder) {
+        return false;
+      }
+      return true;
+    });
+  }, [photos, selectedSubfolder, favorites]);
+
+  const activeCollection = mode === 'favorites' ? favoritePhotos : visiblePhotos;
+
   const lightboxPhotos = useMemo(() => {
-    if (!lightboxOrderIds) return visiblePhotos;
-    const byId = new Map(visiblePhotos.map((p) => [p.id, p]));
+    if (!lightboxOrderIds) return activeCollection;
+    const byId = new Map(activeCollection.map((p) => [p.id, p]));
     const ordered: PhotoItem[] = [];
     for (const id of lightboxOrderIds) {
       const match = byId.get(id);
       if (match) ordered.push(match);
     }
     return ordered;
-  }, [visiblePhotos, lightboxOrderIds]);
+  }, [activeCollection, lightboxOrderIds]);
 
   // Clear or advance lightbox if the active photo was filtered out (e.g., unfavorited while Saved Only is active)
   useEffect(() => {
@@ -462,44 +475,82 @@ export default function App() {
         webkitdirectory=""
       />
 
-      {/* Strict 3-Zone Top Bar Contract */}
+      {/* Seamless Floating Top Bar in Kinetic Modes; Solid Hairline Bar in Wall/Favorites/Guide */}
       <header
-        className={`relative z-30 flex items-center justify-between gap-8 px-6 md:px-8 h-16 border-b border-white/10 bg-[#08080A]/90 backdrop-blur-md shrink-0 transition-opacity duration-300 ${
-          hudVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
-        }`}
+        className={`flex items-center justify-between gap-6 px-6 md:px-8 h-16 shrink-0 transition-opacity duration-300 z-30 ${
+          isKineticMode
+            ? 'absolute inset-x-0 top-0 bg-gradient-to-b from-[#08080A]/88 via-[#08080A]/45 to-transparent'
+            : 'relative border-b border-white/[0.08] bg-[#08080A]/92 backdrop-blur-md'
+        } ${hudVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
       >
-        {/* Zone 1: Single text element wordmark */}
+        {/* Zone 1: Minimalist aperture mark + wordmark */}
         <button
           type="button"
           onClick={() => setMode('depth')}
-          className="text-lg font-semibold tracking-tight text-[#F5F5F7] hover:text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#F2B705] rounded"
+          className="inline-flex items-center gap-2.5 text-[17px] font-semibold tracking-tight text-[#F5F5F7] hover:text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#F5F5F7] rounded"
         >
-          MimView
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            aria-hidden="true"
+            className="shrink-0"
+          >
+            <rect
+              x="3"
+              y="4"
+              width="13"
+              height="11"
+              rx="2.2"
+              stroke="rgba(245,245,247,0.45)"
+              strokeWidth="1.75"
+            />
+            <rect
+              x="8"
+              y="9"
+              width="13"
+              height="11"
+              rx="2.2"
+              fill="#08080A"
+              stroke="#F2B705"
+              strokeWidth="1.9"
+            />
+          </svg>
+          <span>MimView</span>
         </button>
 
-        {/* Zone 2: 4 concise single-line navigation links */}
+        {/* Zone 2: Focused photo-mode navigation */}
         <nav
           aria-label="Gallery views"
           className="hidden md:flex items-center gap-7 text-sm font-medium"
         >
           {NAV_ITEMS.map((item) => {
             const active = mode === item.id;
+            const showCount = item.id === 'favorites' && favorites.size > 0;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setMode(item.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`relative py-1 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#F2B705] rounded ${
+                className={`relative py-1 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#F5F5F7] rounded ${
                   active
                     ? 'text-[#F5F5F7]'
                     : 'text-[#8E8E98] hover:text-[#F5F5F7]'
                 }`}
               >
-                {item.label}
+                <span>{item.label}</span>
+                {showCount && (
+                  <span className="font-mono text-[11px] tabular-nums text-[#F2B705]">
+                    {favorites.size}
+                  </span>
+                )}
                 {active && (
                   <span
-                    className="absolute inset-x-0 -bottom-[19px] h-[2px] bg-[#F2B705]"
+                    className={`absolute inset-x-0 h-[1.5px] bg-[#F2B705] ${
+                      isKineticMode ? '-bottom-[3px]' : '-bottom-[19px]'
+                    }`}
                     aria-hidden="true"
                   />
                 )}
@@ -508,13 +559,28 @@ export default function App() {
           })}
         </nav>
 
-        {/* Zone 3: 1 primary CTA button */}
-        <div className="flex items-center shrink-0">
+        {/* Zone 3: Quiet Guide icon + crisp warm-ivory primary CTA */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setMode(mode === 'guide' ? 'depth' : 'guide')}
+            aria-label="Windows Guide"
+            title="Windows Guide & Shortcuts"
+            aria-pressed={mode === 'guide'}
+            className={`w-9 h-9 rounded-[6px] inline-flex items-center justify-center transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-[#F5F5F7] ${
+              mode === 'guide'
+                ? 'text-[#F2B705] bg-white/[0.08]'
+                : 'text-[#9A9AA3] hover:text-[#F5F5F7] hover:bg-white/[0.06]'
+            }`}
+          >
+            <HelpCircle className="w-4 h-4" aria-hidden="true" />
+          </button>
+
           <button
             type="button"
             onClick={handleSelectFolder}
             disabled={isLoadingFolder}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#08080A] bg-[#F2B705] hover:bg-[#f7c52e] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2B705]"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#08080A] bg-[#F5F5F7] hover:bg-white disabled:opacity-60 rounded-[6px] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F5F5F7]"
           >
             <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
             {isLoadingFolder ? 'Scanning...' : 'Select Folder'}
@@ -524,9 +590,9 @@ export default function App() {
 
       {/* Mobile compact view switcher (only on < md screens) */}
       <div
-        className={`md:hidden flex items-center justify-between gap-2 px-4 py-2 border-b border-white/8 bg-[#0C0C10] overflow-x-auto shrink-0 ${
-          hudVisible ? '' : 'hidden'
-        }`}
+        className={`md:hidden flex items-center justify-between gap-2 px-4 py-2 border-b border-white/[0.08] bg-[#0C0C10]/95 backdrop-blur-md overflow-x-auto shrink-0 z-20 ${
+          isKineticMode ? 'mt-16' : ''
+        } ${hudVisible ? '' : 'hidden'}`}
       >
         {NAV_ITEMS.map((item) => {
           const active = mode === item.id;
@@ -535,13 +601,14 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => setMode(item.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-[5px] transition-colors whitespace-nowrap shrink-0 ${
                 active
                   ? 'bg-white/12 text-[#F5F5F7]'
                   : 'text-[#8E8E98] hover:text-[#F5F5F7]'
               }`}
             >
               {item.label}
+              {item.id === 'favorites' && favorites.size > 0 ? ` (${favorites.size})` : ''}
             </button>
           );
         })}
@@ -575,19 +642,21 @@ export default function App() {
           />
         )}
 
-        {mode === 'wall' && (
+        {(mode === 'wall' || mode === 'favorites') && (
           <ContactWallStage
-            photos={visiblePhotos}
+            photos={mode === 'favorites' ? favoritePhotos : visiblePhotos}
             folderName={folderName}
             subfolders={subfolders}
             selectedSubfolder={selectedSubfolder}
             onSelectSubfolder={setSelectedSubfolder}
-            favoritesOnly={favoritesOnly}
+            favoritesOnly={mode === 'favorites' ? true : favoritesOnly}
             onToggleFavoritesOnly={() => setFavoritesOnly((prev) => !prev)}
             favorites={favorites}
             onToggleFavorite={handleToggleFavorite}
             onSelectPhoto={handleOpenLightbox}
             onOpenFolder={handleSelectFolder}
+            viewKind={mode === 'favorites' ? 'favorites' : 'wall'}
+            onReturnToStage={() => setMode('depth')}
           />
         )}
 
@@ -598,18 +667,18 @@ export default function App() {
           />
         )}
 
-        {/* Quiet Top-Left Folder Context Indicator in Kinetic Modes */}
+        {/* Quiet Folder Context Indicator beneath the Floating Top Bar */}
         {isKineticMode && (
           <div
-            className={`pointer-events-auto absolute top-5 left-6 z-20 flex items-center gap-3 transition-opacity duration-300 ${
+            className={`pointer-events-auto absolute top-4 md:top-[68px] left-6 md:left-8 z-20 flex items-center gap-3 transition-opacity duration-300 ${
               hudVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
             }`}
           >
-            <div className="text-xs text-[#C6C6CE] flex items-center gap-2">
+            <div className="text-xs text-[#C6C6CE]/90 flex items-center gap-2">
               <span className="font-medium text-[#F5F5F7] max-w-[180px] sm:max-w-[260px] truncate">
                 {folderName}
               </span>
-              <span aria-hidden="true" className="text-[#666670]">
+              <span aria-hidden="true" className="text-[#5E5E68]">
                 ·
               </span>
               <span className="font-mono tabular-nums text-[#9A9AA3] whitespace-nowrap">
@@ -617,11 +686,11 @@ export default function App() {
               </span>
               {!isLocalFolder && (
                 <>
-                  <span aria-hidden="true" className="hidden sm:inline text-[#666670]">
+                  <span aria-hidden="true" className="hidden sm:inline text-[#5E5E68]">
                     ·
                   </span>
-                  <span className="hidden sm:inline text-[#8E8E98]">
-                    Drop any Windows folder here
+                  <span className="hidden sm:inline text-[#8A8A96]">
+                    Drop any folder here
                   </span>
                 </>
               )}
@@ -648,19 +717,19 @@ export default function App() {
               hudVisible ? 'opacity-100' : 'opacity-0'
             }`}
           >
-            <div className="pointer-events-auto flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2 bg-[#121216]/90 backdrop-blur-xl border border-white/10 rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.65)] max-w-full overflow-x-auto">
-              {/* Play / Pause */}
+            <div className="pointer-events-auto flex items-center gap-2 sm:gap-3 px-3 sm:px-3.5 py-2 bg-[#101015]/86 backdrop-blur-xl border border-white/[0.11] rounded-lg shadow-[0_18px_52px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.06)] max-w-full overflow-x-auto">
+              {/* Play / Pause (primary amber focal control) */}
               <button
                 type="button"
                 onClick={() => setIsPlaying((prev) => !prev)}
                 aria-label={isPlaying ? 'Pause automatic movement' : 'Resume automatic movement'}
-                className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#F2B705] text-[#08080A] hover:bg-[#f6c52e] transition-colors shrink-0"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-[6px] bg-[#F2B705] text-[#08080A] hover:bg-[#f6c52e] transition-colors shrink-0"
               >
                 {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
               </button>
 
-              {/* Speed slider */}
-              <div className="flex items-center gap-2.5 pl-1 pr-2 border-r border-white/10 shrink-0">
+              {/* Speed slider (double-click readout to reset 1.0×) */}
+              <div className="flex items-center gap-2.5 pl-1 pr-2.5 border-r border-white/10 shrink-0">
                 <label
                   htmlFor="drift-speed"
                   className="text-xs text-[#9A9AA3] whitespace-nowrap"
@@ -677,9 +746,17 @@ export default function App() {
                   onChange={(e) => setSpeed(parseFloat(e.target.value))}
                   className="gallery-slider w-20 sm:w-24 cursor-pointer"
                 />
-                <span className="font-mono text-xs tabular-nums text-[#D8D8E0] w-8 text-right">
+                <button
+                  type="button"
+                  onDoubleClick={() => setSpeed(1.0)}
+                  onClick={() => {
+                    if (speed !== 1.0) setSpeed(1.0);
+                  }}
+                  title="Reset speed to 1.0×"
+                  className="font-mono text-xs tabular-nums text-[#D8D8E0] hover:text-white w-8 text-right transition-colors"
+                >
                   {speed.toFixed(1)}×
-                </span>
+                </button>
               </div>
 
               {/* Density segmented control */}
@@ -775,7 +852,9 @@ export default function App() {
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-none absolute top-5 right-6 z-40 px-4 py-2.5 text-xs font-medium text-[#F5F5F7] bg-[#16161C]/95 border border-white/14 rounded-lg shadow-xl backdrop-blur-md"
+            className={`pointer-events-none absolute right-6 z-40 px-4 py-2.5 text-xs font-medium text-[#F5F5F7] bg-[#14141A]/94 border border-white/[0.12] rounded-[6px] shadow-xl backdrop-blur-md ${
+              isKineticMode ? 'top-[68px]' : 'top-5'
+            }`}
           >
             {notice}
           </div>
@@ -785,7 +864,7 @@ export default function App() {
       {/* Drag-and-Drop Windows Folder Overlay */}
       {isDraggingFiles && (
         <div className="fixed inset-0 z-50 bg-[#08080A]/90 backdrop-blur-md flex items-center justify-center p-6 pointer-events-none">
-          <div className="max-w-md w-full border border-dashed border-[#F2B705]/70 bg-[#121216]/90 rounded-2xl p-10 text-center">
+          <div className="max-w-md w-full border border-dashed border-[#F5F5F7]/50 bg-[#111116]/92 rounded-xl p-10 text-center">
             <Upload className="w-9 h-9 text-[#F2B705] mx-auto mb-4" aria-hidden="true" />
             <p className="font-serif text-2xl text-[#F5F5F7] mb-2">
               Drop your local photo folder

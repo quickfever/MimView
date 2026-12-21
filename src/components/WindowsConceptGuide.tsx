@@ -103,7 +103,7 @@ export const WindowsConceptGuide: React.FC<WindowsConceptGuideProps> = ({
             <button
               type="button"
               onClick={onOpenFolder}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium bg-[#F2B705] text-[#08080A] rounded-lg hover:bg-[#f6c52e] transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium bg-[#F5F5F7] text-[#08080A] rounded-[6px] hover:bg-white transition-colors whitespace-nowrap shrink-0"
             >
               <FolderOpen className="w-4 h-4" />
               Try With Your Local Folder
@@ -111,10 +111,10 @@ export const WindowsConceptGuide: React.FC<WindowsConceptGuideProps> = ({
             <button
               type="button"
               onClick={() => onSelectMode('depth')}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-[#F5F5F7] bg-[#14141A] hover:bg-[#1C1C24] border border-white/12 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-[#F5F5F7] bg-[#14141A] hover:bg-[#1C1C24] border border-white/12 rounded-[6px] transition-colors whitespace-nowrap shrink-0"
             >
               Return to 3D Depth Stage
-              <ArrowRight className="w-4 h-4 text-[#F2B705]" />
+              <ArrowRight className="w-4 h-4 text-[#F5F5F7]/80" />
             </button>
           </div>
         </section>

@@ -73,12 +73,17 @@ const StreamCard = memo(
           }
         }}
         style={{ width: `${width}px`, height: `${height}px` }}
-        className="group relative shrink-0 rounded-xl overflow-hidden bg-[#121216] ring-1 ring-white/10 hover:ring-[#F2B705]/75 transition-shadow duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F2B705]"
+        className="stream-card group relative shrink-0 rounded-[6px] overflow-hidden bg-[#111115] ring-1 ring-white/[0.10] hover:ring-[#F5F5F7]/75 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F5F5F7]"
       >
         <PhotoFrame
           photo={photo}
           className="w-full h-full"
           imgClassName="group-hover:scale-[1.03] transition-transform duration-300"
+        />
+
+        <div
+          className="pointer-events-none absolute inset-0 rounded-[6px] ring-1 ring-inset ring-white/[0.06]"
+          aria-hidden="true"
         />
 
         {/* Solid-tint heart button avoids expensive per-frame backdrop-blur on streaming lanes */}
@@ -89,7 +94,7 @@ const StreamCard = memo(
             onToggleFavorite(photo.id);
           }}
           aria-label={isFav ? `Unfavorite ${photo.title}` : `Favorite ${photo.title}`}
-          className={`absolute top-2 right-2 w-8 h-8 rounded-lg flex items-center justify-center transition-opacity duration-150 ${
+          className={`absolute top-2 right-2 w-8 h-8 rounded-[5px] flex items-center justify-center transition-opacity duration-150 ${
             isFav
               ? 'bg-[#08080A]/86 text-[#F2B705] opacity-100'
               : 'bg-[#08080A]/76 text-white/85 opacity-0 group-hover:opacity-100 hover:text-white'
@@ -98,7 +103,7 @@ const StreamCard = memo(
           <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
         </button>
 
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 pt-10 pb-2.5 px-3 bg-gradient-to-t from-black/85 via-black/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 pt-10 pb-2.5 px-3 bg-gradient-to-t from-black/88 via-black/44 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200">
           <p className="font-serif text-xs text-[#F5F5F7] truncate">{photo.title}</p>
           <p className="text-[11px] text-[#C4C4CC] font-mono tabular-nums truncate">
             {photo.folder} · {formatFileSize(photo.size)}
@@ -360,7 +365,7 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
         <button
           type="button"
           onClick={onOpenFolder}
-          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium bg-[#F2B705] text-[#08080A] rounded-lg hover:bg-[#f6c52e] transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium bg-[#F5F5F7] text-[#08080A] rounded-[6px] hover:bg-white transition-colors whitespace-nowrap shrink-0"
         >
           <FolderOpen className="w-4 h-4" />
           Select Local Folder
@@ -392,7 +397,7 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
                 hoveredLaneRef.current = null;
               }
             }}
-            className="relative w-full overflow-hidden"
+            className="stream-lane relative w-full overflow-hidden"
             style={{ height: `${rowHeight}px` }}
           >
             <div
@@ -423,11 +428,15 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
       })}
 
       <div
-        className="pointer-events-none absolute inset-y-0 left-0 w-20 bg-gradient-to-r from-[#08080A] to-transparent"
+        className="pointer-events-none absolute inset-0 darkroom-grain opacity-[0.028]"
         aria-hidden="true"
       />
       <div
-        className="pointer-events-none absolute inset-y-0 right-0 w-20 bg-gradient-to-l from-[#08080A] to-transparent"
+        className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-[#08080A] to-transparent"
+        aria-hidden="true"
+      />
+      <div
+        className="pointer-events-none absolute inset-y-0 right-0 w-24 bg-gradient-to-l from-[#08080A] to-transparent"
         aria-hidden="true"
       />
     </div>

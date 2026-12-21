@@ -93,3 +93,44 @@ input[type="range"].gallery-slider::-moz-range-thumb {
 input[type="range"].gallery-slider::-moz-range-thumb:hover {
   transform: scale(1.18);
 }
+
+/* Static subtle darkroom film grain (zero animation / RAF overhead) */
+.darkroom-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+}
+
+/* Gently dim sibling cards in Drift Stream when inspecting a frame */
+.stream-card {
+  transition: opacity 220ms ease, box-shadow 180ms ease;
+}
+
+.stream-lane:hover .stream-card:not(:hover) {
+  opacity: 0.72;
+}
+
+/* Top-edge slideshow progress line in Lightbox */
+@keyframes mimview-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.lightbox-progress-bar {
+  transform-origin: left center;
+  animation: mimview-progress 3600ms linear forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stream-card {
+    transition: none;
+  }
+  .lightbox-progress-bar {
+    animation: none;
+    transform: scaleX(1);
+  }
+}
+
