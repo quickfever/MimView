@@ -21,6 +21,7 @@ import {
   pickLocalFolderTauri,
   revokePhotoObjectUrls,
 } from './utils/folderLoader';
+import { clearPhotoDimensions } from './utils/dimensionsStore';
 import { clearAllPhotoUrls } from './utils/mediaResources';
 import { DepthEmergeStage } from './components/DepthEmergeStage';
 import { DriftStreamStage } from './components/DriftStreamStage';
@@ -77,8 +78,6 @@ export default function App() {
   const dragDepthRef = useRef<number>(0);
   const noticeTimerRef = useRef<number | null>(null);
   const hudTimerRef = useRef<number | null>(null);
-  const pendingDimsRef = useRef<Map<string, { w: number; h: number }>>(new Map());
-  const flushDimsTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     photosRef.current = photos;
@@ -89,9 +88,9 @@ export default function App() {
     return () => {
       revokePhotoObjectUrls(photosRef.current);
       clearAllPhotoUrls();
+      clearPhotoDimensions();
       if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
       if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
-      if (flushDimsTimerRef.current) window.clearTimeout(flushDimsTimerRef.current);
     };
   }, []);
 
@@ -110,10 +109,10 @@ export default function App() {
         return;
       }
 
-      // Revoke old local blob URLs and clear pending dimension updates before replacing
+      // Revoke old local blob URLs, GPU bitmaps, and cached dimensions before replacing
       revokePhotoObjectUrls(photosRef.current);
       clearAllPhotoUrls();
-      pendingDimsRef.current.clear();
+      clearPhotoDimensions();
 
       setPhotos(result.photos);
       setFolderName(result.folderName);
@@ -178,7 +177,7 @@ export default function App() {
   const handleResetToSample = useCallback(() => {
     revokePhotoObjectUrls(photosRef.current);
     clearAllPhotoUrls();
-    pendingDimsRef.current.clear();
+    clearPhotoDimensions();
     setPhotos(SAMPLE_PHOTOS);
     setFolderName(SAMPLE_FOLDER_NAME);
     setIsLocalFolder(false);
@@ -285,43 +284,6 @@ export default function App() {
     },
     [applyLoadedFolder, showNotice]
   );
-
-  // Batch natural dimension updates into a single state update every ~150ms
-  const handleUpdateDimensions = useCallback((id: string, width: number, height: number) => {
-    if (width <= 0 || height <= 0) return;
-    pendingDimsRef.current.set(id, { w: width, h: height });
-
-    if (flushDimsTimerRef.current !== null) return;
-    flushDimsTimerRef.current = window.setTimeout(() => {
-      flushDimsTimerRef.current = null;
-      const updates = pendingDimsRef.current;
-      if (updates.size === 0) return;
-      const batch = new Map(updates);
-      updates.clear();
-
-      setPhotos((prev) => {
-        let changed = false;
-        let next = prev;
-        for (let i = 0; i < prev.length; i++) {
-          const item = prev[i];
-          const dims = batch.get(item.id);
-          if (!dims) continue;
-          if (item.width === dims.w && item.height === dims.h) continue;
-          if (!changed) {
-            next = prev.slice();
-            changed = true;
-          }
-          next[i] = {
-            ...item,
-            width: dims.w,
-            height: dims.h,
-            aspectRatio: dims.w / dims.h,
-          };
-        }
-        return changed ? next : prev;
-      });
-    }, 150);
-  }, []);
 
   const handleToggleFavorite = useCallback((id: string) => {
     setFavorites((prev) => {
@@ -596,7 +558,6 @@ export default function App() {
             favorites={favorites}
             onToggleFavorite={handleToggleFavorite}
             onSelectPhoto={handleOpenLightbox}
-            onUpdateDimensions={handleUpdateDimensions}
             onOpenFolder={handleSelectFolder}
           />
         )}
@@ -610,7 +571,6 @@ export default function App() {
             favorites={favorites}
             onToggleFavorite={handleToggleFavorite}
             onSelectPhoto={handleOpenLightbox}
-            onUpdateDimensions={handleUpdateDimensions}
             onOpenFolder={handleSelectFolder}
           />
         )}
@@ -627,7 +587,6 @@ export default function App() {
             favorites={favorites}
             onToggleFavorite={handleToggleFavorite}
             onSelectPhoto={handleOpenLightbox}
-            onUpdateDimensions={handleUpdateDimensions}
             onOpenFolder={handleSelectFolder}
           />
         )}
@@ -846,7 +805,6 @@ export default function App() {
         onClose={handleCloseLightbox}
         onNavigate={(id) => setActiveLightboxId(id)}
         onToggleFavorite={handleToggleFavorite}
-        onUpdateDimensions={handleUpdateDimensions}
       />
     </div>
   );

@@ -3,6 +3,7 @@ import { Heart, FolderOpen } from 'lucide-react';
 import { DensityLevel, PhotoItem } from '../types/photo';
 import { PhotoFrame } from './PhotoFrame';
 import { computePhotoSignature, formatFileSize } from '../utils/folderLoader';
+import { getPhotoDimensions } from '../utils/dimensionsStore';
 import { predecodePhoto } from '../utils/mediaResources';
 
 interface DriftStreamStageProps {
@@ -13,7 +14,6 @@ interface DriftStreamStageProps {
   favorites: Set<string>;
   onToggleFavorite: (id: string) => void;
   onSelectPhoto: (photo: PhotoItem) => void;
-  onUpdateDimensions: (id: string, width: number, height: number) => void;
   onOpenFolder: () => void;
 }
 
@@ -29,7 +29,8 @@ const LANE_DIRECTIONS: Array<-1 | 1> = [-1, 1, -1];
 const LANE_BASE_SPEEDS = [46, 36, 52];
 
 function getCardWidth(photo: PhotoItem, rowHeight: number): number {
-  const clampedRatio = Math.max(0.68, Math.min(1.85, photo.aspectRatio || 4 / 3));
+  const known = getPhotoDimensions(photo.id)?.aspectRatio;
+  const clampedRatio = Math.max(0.68, Math.min(1.85, known || photo.aspectRatio || 4 / 3));
   return Math.round(rowHeight * clampedRatio);
 }
 
@@ -49,7 +50,6 @@ interface StreamCardProps {
   isFav: boolean;
   onSelectPhoto: (photo: PhotoItem) => void;
   onToggleFavorite: (id: string) => void;
-  onUpdateDimensions: (id: string, width: number, height: number) => void;
 }
 
 const StreamCard = memo(
@@ -60,7 +60,6 @@ const StreamCard = memo(
     isFav,
     onSelectPhoto,
     onToggleFavorite,
-    onUpdateDimensions,
   }: StreamCardProps) => {
     return (
       <div
@@ -80,7 +79,6 @@ const StreamCard = memo(
           photo={photo}
           className="w-full h-full"
           imgClassName="group-hover:scale-[1.03] transition-transform duration-300"
-          onNaturalDimensions={onUpdateDimensions}
         />
 
         {/* Solid-tint heart button avoids expensive per-frame backdrop-blur on streaming lanes */}
@@ -120,7 +118,6 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
   favorites,
   onToggleFavorite,
   onSelectPhoto,
-  onUpdateDimensions,
   onOpenFolder,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -136,13 +133,11 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
   const speedRef = useRef(speed);
   const photosRef = useRef(photos);
   const densityRef = useRef(density);
-  const onUpdateDimensionsRef = useRef(onUpdateDimensions);
 
   isPlayingRef.current = isPlaying;
   speedRef.current = speed;
   photosRef.current = photos;
   densityRef.current = density;
-  onUpdateDimensionsRef.current = onUpdateDimensions;
 
   const [viewportBucket, setViewportBucket] = useState<number>(() =>
     typeof window !== 'undefined' ? Math.ceil(window.innerWidth / 320) * 320 : 1440
@@ -231,7 +226,7 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
     for (let k = 0; k < Math.min(PREDECODE_LOOKAHEAD, currentPhotos.length); k++) {
       predecodePhoto(
         currentPhotos[(globalCursorRef.current + k) % currentPhotos.length],
-        onUpdateDimensionsRef.current
+        'card'
       );
     }
   }, [photoSignature, density, viewportBucket]);
@@ -339,7 +334,7 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
           for (let k = 0; k < Math.min(PREDECODE_LOOKAHEAD, currentPhotos.length); k++) {
             predecodePhoto(
               currentPhotos[(globalCursorRef.current + k) % currentPhotos.length],
-              onUpdateDimensionsRef.current
+              'card'
             );
           }
 
@@ -419,7 +414,6 @@ export const DriftStreamStage: React.FC<DriftStreamStageProps> = ({
                     isFav={favorites.has(photo.id)}
                     onSelectPhoto={onSelectPhoto}
                     onToggleFavorite={onToggleFavorite}
-                    onUpdateDimensions={onUpdateDimensions}
                   />
                 );
               })}

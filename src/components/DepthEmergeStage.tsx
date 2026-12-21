@@ -3,6 +3,7 @@ import { Heart, Maximize2, FolderOpen } from 'lucide-react';
 import { DensityLevel, PhotoItem } from '../types/photo';
 import { PhotoFrame } from './PhotoFrame';
 import { computePhotoSignature, formatFileSize } from '../utils/folderLoader';
+import { usePhotoDimensions } from '../utils/dimensionsStore';
 import { predecodePhoto } from '../utils/mediaResources';
 
 interface DepthEmergeStageProps {
@@ -13,7 +14,6 @@ interface DepthEmergeStageProps {
   favorites: Set<string>;
   onToggleFavorite: (id: string) => void;
   onSelectPhoto: (photo: PhotoItem) => void;
-  onUpdateDimensions: (id: string, width: number, height: number) => void;
   onOpenFolder: () => void;
 }
 
@@ -77,7 +77,6 @@ interface DepthCardProps {
   onHoverLeave: (slotIndex: number) => void;
   onSelectPhoto: (photo: PhotoItem) => void;
   onToggleFavorite: (id: string) => void;
-  onUpdateDimensions: (id: string, width: number, height: number) => void;
 }
 
 const DepthCard = memo(
@@ -91,12 +90,13 @@ const DepthCard = memo(
     onHoverLeave,
     onSelectPhoto,
     onToggleFavorite,
-    onUpdateDimensions,
   }: DepthCardProps) => {
-    const isPortrait = photo.aspectRatio < 0.92;
-    const isWide = photo.aspectRatio > 1.48;
+    const dims = usePhotoDimensions(photo.id, photo.aspectRatio);
+    const ratio = dims.aspectRatio;
+    const isPortrait = ratio < 0.92;
+    const isWide = ratio > 1.48;
     const frameWidth = isPortrait ? 250 : isWide ? 390 : 320;
-    const frameHeight = Math.round(frameWidth / Math.max(0.65, Math.min(1.85, photo.aspectRatio)));
+    const frameHeight = Math.round(frameWidth / Math.max(0.65, Math.min(1.85, ratio)));
 
     return (
       <div
@@ -126,7 +126,6 @@ const DepthCard = memo(
         <PhotoFrame
           photo={photo}
           className="w-full h-full"
-          onNaturalDimensions={onUpdateDimensions}
         />
 
         {/* Crisp solid-tint heart button (no per-frame backdrop blur for smoother 3D GPU compositing) */}
@@ -172,7 +171,6 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
   favorites,
   onToggleFavorite,
   onSelectPhoto,
-  onUpdateDimensions,
   onOpenFolder,
 }) => {
   const slotCount = DENSITY_SLOT_COUNT[density];
@@ -194,12 +192,10 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
   const isPlayingRef = useRef(isPlaying);
   const speedRef = useRef(speed);
   const photosRef = useRef(photos);
-  const onUpdateDimensionsRef = useRef(onUpdateDimensions);
 
   isPlayingRef.current = isPlaying;
   speedRef.current = speed;
   photosRef.current = photos;
-  onUpdateDimensionsRef.current = onUpdateDimensions;
 
   const setCardRef = useCallback((slotIndex: number, el: HTMLDivElement | null) => {
     cardRefs.current[slotIndex] = el;
@@ -257,10 +253,7 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
 
     // Pre-decode the first few upcoming photos ahead of the active tunnel slots
     for (let k = 0; k < Math.min(PREDECODE_LOOKAHEAD, count); k++) {
-      predecodePhoto(
-        currentPhotos[(nextPhotoCursorRef.current + k) % count],
-        onUpdateDimensionsRef.current
-      );
+      predecodePhoto(currentPhotos[(nextPhotoCursorRef.current + k) % count], 'card');
     }
   }, [photoSignature, slotCount]);
 
@@ -361,10 +354,7 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
 
           // Pre-decode upcoming photos offscreen before they recycle in
           for (let k = 0; k < Math.min(PREDECODE_LOOKAHEAD, len); k++) {
-            predecodePhoto(
-              currentPhotos[(nextPhotoCursorRef.current + k) % len],
-              onUpdateDimensionsRef.current
-            );
+            predecodePhoto(currentPhotos[(nextPhotoCursorRef.current + k) % len], 'card');
           }
         } else if (slot.z < Z_MIN) {
           slot.z = Z_MAX - ((Z_MIN - slot.z) % Z_SPAN);
@@ -372,10 +362,7 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
           nextPhotoCursorRef.current = prevIdx;
           slot.photoIndex = prevIdx;
           recycledAny = true;
-          predecodePhoto(
-            currentPhotos[(prevIdx - 1 + len) % len],
-            onUpdateDimensionsRef.current
-          );
+          predecodePhoto(currentPhotos[(prevIdx - 1 + len) % len], 'card');
         }
 
         updatedIndices.push(slot.photoIndex);
@@ -499,7 +486,6 @@ export const DepthEmergeStage: React.FC<DepthEmergeStageProps> = ({
               onHoverLeave={handleCardHoverLeave}
               onSelectPhoto={onSelectPhoto}
               onToggleFavorite={onToggleFavorite}
-              onUpdateDimensions={onUpdateDimensions}
             />
           );
         })}

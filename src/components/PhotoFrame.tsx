@@ -1,7 +1,15 @@
-import React, { memo, useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ImageOff } from 'lucide-react';
 import { PhotoItem } from '../types/photo';
-import { acquirePhotoUrl, releasePhotoUrl } from '../utils/mediaResources';
+import { setPhotoDimensions } from '../utils/dimensionsStore';
+import {
+  acquirePhotoUrl,
+  hasCachedCardBitmap,
+  peekPhotoUrl,
+  releasePhotoUrl,
+  requestCardBitmap,
+  shouldUseBitmapPipeline,
+} from '../utils/mediaResources';
 
 interface PhotoFrameProps {
   photo: PhotoItem;
@@ -9,7 +17,6 @@ interface PhotoFrameProps {
   className?: string;
   imgClassName?: string;
   loading?: 'lazy' | 'eager';
-  onNaturalDimensions?: (photoId: string, width: number, height: number) => void;
   draggable?: boolean;
 }
 
@@ -19,57 +26,127 @@ const PhotoFrameInner: React.FC<PhotoFrameProps> = ({
   className = '',
   imgClassName = '',
   loading = 'eager',
-  onNaturalDimensions,
   draggable = false,
 }) => {
-  const isLazy = Boolean(photo.isLazyFile && photo.file);
-  const [lazySrc, setLazySrc] = useState<string>('');
-  const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
-  const [prevPhotoId, setPrevPhotoId] = useState<string>(photo.id);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const onNaturalDimensionsRef = useRef(onNaturalDimensions);
-  onNaturalDimensionsRef.current = onNaturalDimensions;
 
-  const effectiveSrc = isLazy ? lazySrc : photo.url;
+  const [inView, setInView] = useState<boolean>(
+    loading !== 'lazy' || typeof IntersectionObserver === 'undefined'
+  );
+  const [useFallbackImg, setUseFallbackImg] = useState<boolean>(
+    () => !shouldUseBitmapPipeline(photo)
+  );
+  const [lazySrc, setLazySrc] = useState<string>(() => peekPhotoUrl(photo));
+  const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>(() =>
+    shouldUseBitmapPipeline(photo) && hasCachedCardBitmap(photo.id) ? 'loaded' : 'loading'
+  );
+  const [prevPhotoId, setPrevPhotoId] = useState<string>(photo.id);
+
   const displayAlt = alt ?? photo.title;
+  const wantBitmap = !useFallbackImg && shouldUseBitmapPipeline(photo);
+  const isLazyUrl = Boolean(photo.isLazyFile && photo.file);
 
-  // Reset status immediately during render when a pooled slot switches to a new photo
+  // Reset synchronously when a pooled card slot switches to a different photo (zero stale flash)
   if (photo.id !== prevPhotoId) {
     setPrevPhotoId(photo.id);
-    setStatus('loading');
-    if (isLazy) {
-      setLazySrc('');
-    }
+    const nextCanBitmap = shouldUseBitmapPipeline(photo);
+    setUseFallbackImg(!nextCanBitmap);
+    setStatus(nextCanBitmap && hasCachedCardBitmap(photo.id) ? 'loaded' : 'loading');
+    setLazySrc(nextCanBitmap ? '' : peekPhotoUrl(photo));
   }
 
-  // Acquire ref-counted lazy Blob URL only while this frame is mounted
+  // Gate lazy Contact Wall tiles so off-screen images never consume decode queue bandwidth
   useEffect(() => {
-    if (!isLazy) return;
+    if (loading !== 'lazy' || inView) return;
+    const node = containerRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setInView(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setInView(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '420px' }
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [loading, inView]);
+
+  // Fast lossless in-memory ImageBitmap path (ZERO disk writes, crisp up to 1280px, off-main-thread decode)
+  useLayoutEffect(() => {
+    if (!inView || !wantBitmap) return;
+    let active = true;
+
+    const detach = requestCardBitmap(photo, 'high', (entry) => {
+      if (!active) return;
+      if (!entry) {
+        // Fall back seamlessly to direct <img> URL if ImageBitmap decoding isn't supported for this file
+        setUseFallbackImg(true);
+        setStatus('loading');
+        return;
+      }
+
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const bm = entry.bitmap;
+        if (canvas.width !== bm.width || canvas.height !== bm.height) {
+          canvas.width = bm.width;
+          canvas.height = bm.height;
+        }
+        const ctx = canvas.getContext('2d', { alpha: true });
+        if (ctx) {
+          ctx.clearRect(0, 0, bm.width, bm.height);
+          ctx.drawImage(bm, 0, 0);
+        }
+      }
+      setStatus('loaded');
+    });
+
+    return () => {
+      active = false;
+      detach();
+    };
+  }, [inView, wantBitmap, photo.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Fallback / showcase / animated GIF / SVG <img> path with ref-counted lazy Blob URLs
+  useEffect(() => {
+    if (!inView || wantBitmap) return;
+    if (!isLazyUrl) return;
     const allocated = acquirePhotoUrl(photo);
     setLazySrc(allocated);
     return () => {
       releasePhotoUrl(photo.id);
     };
-  }, [photo.id, isLazy]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [inView, wantBitmap, photo.id, isLazyUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Handle already-cached / pre-decoded images that complete synchronously
+  const effectiveSrc = wantBitmap ? '' : isLazyUrl ? lazySrc : photo.url;
+
   useEffect(() => {
-    if (!effectiveSrc) return;
+    if (wantBitmap || !effectiveSrc) return;
     const img = imgRef.current;
     if (!img) return;
     if (img.complete) {
       if (img.naturalWidth > 0 && img.naturalHeight > 0) {
         setStatus('loaded');
-        onNaturalDimensionsRef.current?.(photo.id, img.naturalWidth, img.naturalHeight);
+        setPhotoDimensions(photo.id, img.naturalWidth, img.naturalHeight);
       } else {
         setStatus('error');
       }
     }
-  }, [effectiveSrc, photo.id]);
+  }, [wantBitmap, effectiveSrc, photo.id]);
 
   if (status === 'error') {
     return (
       <div
+        ref={containerRef}
         className={`flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-[#16161B] to-[#0E0E12] text-[#8E8E98] p-4 text-center ${className}`}
       >
         <ImageOff className="w-6 h-6 text-[#64646E]" aria-hidden="true" />
@@ -81,34 +158,47 @@ const PhotoFrameInner: React.FC<PhotoFrameProps> = ({
   }
 
   return (
-    <div className={`relative overflow-hidden bg-[#121216] ${className}`}>
+    <div ref={containerRef} className={`relative overflow-hidden bg-[#121216] ${className}`}>
       {status === 'loading' && (
         <div
           className="absolute inset-0 bg-gradient-to-br from-[#16161C] via-[#121216] to-[#0C0C0F]"
           aria-hidden="true"
         />
       )}
-      {effectiveSrc && (
-        <img
-          ref={imgRef}
-          src={effectiveSrc}
-          alt={displayAlt}
-          loading={loading}
-          referrerPolicy="no-referrer"
-          decoding="async"
-          draggable={draggable}
-          onLoad={(e) => {
-            setStatus('loaded');
-            const img = e.currentTarget;
-            if (onNaturalDimensionsRef.current && img.naturalWidth > 0 && img.naturalHeight > 0) {
-              onNaturalDimensionsRef.current(photo.id, img.naturalWidth, img.naturalHeight);
-            }
-          }}
-          onError={() => setStatus('error')}
-          className={`w-full h-full object-cover transition-opacity duration-200 ${
+
+      {wantBitmap ? (
+        <canvas
+          ref={canvasRef}
+          role="img"
+          aria-label={displayAlt}
+          className={`w-full h-full object-cover ${
             status === 'loaded' ? 'opacity-100' : 'opacity-0'
           } ${imgClassName}`}
         />
+      ) : (
+        inView &&
+        effectiveSrc && (
+          <img
+            ref={imgRef}
+            src={effectiveSrc}
+            alt={displayAlt}
+            loading={loading}
+            referrerPolicy="no-referrer"
+            decoding="async"
+            draggable={draggable}
+            onLoad={(e) => {
+              setStatus('loaded');
+              const img = e.currentTarget;
+              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                setPhotoDimensions(photo.id, img.naturalWidth, img.naturalHeight);
+              }
+            }}
+            onError={() => setStatus('error')}
+            className={`w-full h-full object-cover ${
+              status === 'loaded' ? 'opacity-100' : 'opacity-0'
+            } ${imgClassName}`}
+          />
+        )
       )}
     </div>
   );
@@ -122,7 +212,6 @@ export const PhotoFrame = memo(PhotoFrameInner, (prev, next) => {
     prev.className === next.className &&
     prev.imgClassName === next.imgClassName &&
     prev.loading === next.loading &&
-    prev.draggable === next.draggable &&
-    prev.onNaturalDimensions === next.onNaturalDimensions
+    prev.draggable === next.draggable
   );
 });

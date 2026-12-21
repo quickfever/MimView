@@ -3,6 +3,7 @@ import { Heart, Search, ArrowUpDown, FolderOpen, X } from 'lucide-react';
 import { PhotoItem, SortOption } from '../types/photo';
 import { PhotoFrame } from './PhotoFrame';
 import { formatFileSize, formatPhotoDate } from '../utils/folderLoader';
+import { usePhotoDimensions } from '../utils/dimensionsStore';
 
 interface ContactWallStageProps {
   photos: PhotoItem[];
@@ -15,7 +16,6 @@ interface ContactWallStageProps {
   favorites: Set<string>;
   onToggleFavorite: (id: string) => void;
   onSelectPhoto: (photo: PhotoItem, orderedContext?: PhotoItem[]) => void;
-  onUpdateDimensions: (id: string, width: number, height: number) => void;
   onOpenFolder: () => void;
 }
 
@@ -26,11 +26,15 @@ interface WallTileProps {
   isFav: boolean;
   onOpen: (photo: PhotoItem) => void;
   onToggleFavorite: (id: string) => void;
-  onUpdateDimensions: (id: string, width: number, height: number) => void;
 }
 
 const WallTile = memo(
-  ({ photo, isFav, onOpen, onToggleFavorite, onUpdateDimensions }: WallTileProps) => {
+  ({ photo, isFav, onOpen, onToggleFavorite }: WallTileProps) => {
+    const dims = usePhotoDimensions(photo.id, photo.aspectRatio);
+    const width = dims.width ?? photo.width;
+    const height = dims.height ?? photo.height;
+    const aspectRatio = dims.aspectRatio;
+
     return (
       <article className="break-inside-avoid group">
         <div
@@ -44,14 +48,13 @@ const WallTile = memo(
             }
           }}
           className="relative rounded-xl overflow-hidden bg-[#121216] ring-1 ring-white/10 group-hover:ring-[#F2B705]/70 transition-shadow duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F2B705]"
-          style={{ aspectRatio: `${photo.aspectRatio}` }}
+          style={{ aspectRatio: `${aspectRatio}` }}
         >
           <PhotoFrame
             photo={photo}
             loading="lazy"
             className="w-full h-full"
             imgClassName="group-hover:scale-[1.02] transition-transform duration-300"
-            onNaturalDimensions={onUpdateDimensions}
           />
 
           <button
@@ -74,8 +77,8 @@ const WallTile = memo(
         <div className="pt-2.5 px-0.5 flex items-baseline justify-between gap-3">
           <h2 className="font-serif text-sm text-[#F5F5F7] truncate">{photo.title}</h2>
           <span className="text-[11px] text-[#8E8E98] font-mono tabular-nums whitespace-nowrap shrink-0">
-            {photo.width && photo.height
-              ? `${photo.width}×${photo.height}`
+            {width && height
+              ? `${width}×${height}`
               : formatFileSize(photo.size)}
           </span>
         </div>
@@ -99,7 +102,6 @@ export const ContactWallStage: React.FC<ContactWallStageProps> = ({
   favorites,
   onToggleFavorite,
   onSelectPhoto,
-  onUpdateDimensions,
   onOpenFolder,
 }) => {
   const [query, setQuery] = useState('');
@@ -288,7 +290,6 @@ export const ContactWallStage: React.FC<ContactWallStageProps> = ({
                   isFav={favorites.has(photo.id)}
                   onOpen={handleOpenTile}
                   onToggleFavorite={onToggleFavorite}
-                  onUpdateDimensions={onUpdateDimensions}
                 />
               ))}
             </div>

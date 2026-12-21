@@ -12,8 +12,10 @@ import {
 } from 'lucide-react';
 import { PhotoItem } from '../types/photo';
 import { formatFileSize, formatPhotoDate } from '../utils/folderLoader';
+import { setPhotoDimensions, usePhotoDimensions } from '../utils/dimensionsStore';
 import {
   acquirePhotoUrl,
+  peekPhotoUrl,
   predecodePhoto,
   releasePhotoUrl,
 } from '../utils/mediaResources';
@@ -25,7 +27,6 @@ interface PhotoLightboxProps {
   onClose: () => void;
   onNavigate: (photoId: string) => void;
   onToggleFavorite: (id: string) => void;
-  onUpdateDimensions?: (photoId: string, width: number, height: number) => void;
 }
 
 export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
@@ -35,7 +36,6 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
   onClose,
   onNavigate,
   onToggleFavorite,
-  onUpdateDimensions,
 }) => {
   const [isZoomed, setIsZoomed] = useState(false);
   const [autoAdvance, setAutoAdvance] = useState(false);
@@ -46,8 +46,11 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
     ? photos.findIndex((p) => p.id === activePhotoId)
     : -1;
   const photo = currentIndex >= 0 ? photos[currentIndex] : null;
+  const dims = usePhotoDimensions(photo?.id, photo?.aspectRatio ?? 4 / 3);
+  const displayWidth = dims.width ?? photo?.width;
+  const displayHeight = dims.height ?? photo?.height;
   const isLazy = Boolean(photo?.isLazyFile && photo?.file);
-  const effectiveSrc = photo ? (isLazy ? lazySrc : photo.url) : '';
+  const effectiveSrc = photo ? (isLazy ? lazySrc || peekPhotoUrl(photo) : photo.url) : '';
 
   useEffect(() => {
     setIsZoomed(false);
@@ -73,8 +76,8 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
     if (photos.length > 1) {
       const next = photos[(currentIndex + 1) % photos.length];
       const prev = photos[(currentIndex - 1 + photos.length) % photos.length];
-      predecodePhoto(next, onUpdateDimensions);
-      predecodePhoto(prev, onUpdateDimensions);
+      predecodePhoto(next, 'original');
+      predecodePhoto(prev, 'original');
     }
 
     return () => {
@@ -83,7 +86,7 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
         releasePhotoUrl(photo.id);
       }
     };
-  }, [photo?.id, currentIndex, photos, onUpdateDimensions]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [photo?.id, currentIndex, photos]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!photo) return;
@@ -155,7 +158,7 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
           </h2>
           <p className="text-xs text-[#9A9AA3] font-mono tabular-nums truncate mt-0.5">
             {currentIndex + 1} / {photos.length} · {photo.folder} · {formatFileSize(photo.size)}
-            {photo.width && photo.height ? ` · ${photo.width}×${photo.height}` : ''} ·{' '}
+            {displayWidth && displayHeight ? ` · ${displayWidth}×${displayHeight}` : ''} ·{' '}
             {formatPhotoDate(photo.lastModified)}
           </p>
         </div>
@@ -237,8 +240,8 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
             referrerPolicy="no-referrer"
             onLoad={(e) => {
               const img = e.currentTarget;
-              if (onUpdateDimensions && img.naturalWidth > 0 && img.naturalHeight > 0) {
-                onUpdateDimensions(photo.id, img.naturalWidth, img.naturalHeight);
+              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                setPhotoDimensions(photo.id, img.naturalWidth, img.naturalHeight);
               }
             }}
             onError={() => setImgError(true)}
